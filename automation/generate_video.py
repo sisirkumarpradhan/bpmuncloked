@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -45,6 +46,8 @@ STYLE_GUIDE = {
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash"]
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
 
 
 def log(msg: str) -> None:
@@ -77,12 +80,23 @@ def run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = No
     return res
 
 
+def _gemini_candidates() -> list[str]:
+    env_fallbacks = [m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", "").split(",") if m.strip()]
+    pool = [GEMINI_MODEL] + (env_fallbacks or FALLBACK_MODELS)
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for m in pool:
+        if m and m not in seen:
+            seen.add(m)
+            ordered.append(m)
+    return ordered
+
+
 def call_gemini(prompt: str, *, json_mode: bool = False, temperature: float = 0.7) -> str:
     if not GEMINI_API_KEY:
         raise RuntimeError(
             "GEMINI_API_KEY is not set. Add it in GitHub: Settings -> Secrets and variables -> Actions -> New repository secret."
         )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
     gen_cfg: dict = {"temperature": temperature}
     if json_mode:
         gen_cfg["responseMimeType"] = "application/json"
@@ -91,27 +105,57 @@ def call_gemini(prompt: str, *, json_mode: bool = False, temperature: float = 0.
         "generationConfig": gen_cfg,
     }
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Gemini API HTTP {exc.code}: {detail}") from exc
+    errors: list[str] = []
 
-    candidates = body.get("candidates") or []
-    if not candidates:
-        raise RuntimeError(f"Gemini returned no candidates: {json.dumps(body)[:800]}")
-    parts = (candidates[0].get("content") or {}).get("parts") or []
-    text = "".join(p.get("text", "") for p in parts).strip()
-    if not text:
-        raise RuntimeError(f"Gemini returned empty text: {json.dumps(body)[:800]}")
-    return text
+    for model_idx, model in enumerate(_gemini_candidates()):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        delays = [5, 15, 30] if model_idx == 0 else [8]
+        for attempt in range(len(delays) + 1):
+            req = urllib.request.Request(
+                url,
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                log(f"Calling Gemini model '{model}' (attempt {attempt + 1}/{len(delays) + 1})...")
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                candidates = body.get("candidates") or []
+                if not candidates:
+                    raise RuntimeError(f"Gemini '{model}' returned no candidates: {json.dumps(body)[:800]}")
+                parts = (candidates[0].get("content") or {}).get("parts") or []
+                text = "".join(p.get("text", "") for p in parts).strip()
+                if not text:
+                    raise RuntimeError(f"Gemini '{model}' returned empty text: {json.dumps(body)[:800]}")
+                return text
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")
+                msg = f"{model} HTTP {exc.code}: {detail.strip()[:400]}"
+                errors.append(msg)
+                if exc.code == 404:
+                    log(f"Model '{model}' unavailable (404); trying next fallback...")
+                    break
+                if exc.code in RETRYABLE_HTTP_CODES and attempt < len(delays):
+                    wait = delays[attempt]
+                    log(f"Transient error on '{model}' (HTTP {exc.code}); retrying in {wait}s...")
+                    time.sleep(wait)
+                    continue
+                if exc.code in RETRYABLE_HTTP_CODES:
+                    log(f"Model '{model}' still overloaded (HTTP {exc.code}); trying next fallback...")
+                    break
+                raise RuntimeError(f"Gemini API HTTP {exc.code}: {detail}") from exc
+            except (urllib.error.URLError, TimeoutError) as exc:
+                errors.append(f"{model} network/timeout: {exc}")
+                if attempt < len(delays):
+                    wait = delays[attempt]
+                    log(f"Network/timeout calling '{model}'; retrying in {wait}s...")
+                    time.sleep(wait)
+                    continue
+                log(f"Giving up on '{model}' after network errors; trying next fallback...")
+                break
+
+    raise RuntimeError("All Gemini model attempts failed:\n" + "\n".join(errors))
 
 
 def strip_code_fences(text: str) -> str:
