@@ -1,0 +1,51 @@
+{
+  "title": "AI BPMN 2.0 Generator Explainer",
+  "voice": "am_michael",
+  "speed": 1.12,
+  "lead": 0.24,
+  "outro": 0.85,
+  "gap": 0.22,
+  "music": "synth",
+  "lines": [
+    {
+      "text": "Turning a messy business process into a clean B P M N diagram used to take hours.",
+      "caps": "Turning a *messy | business process | into a clean | *BPMN diagram | used to take *hours."
+    },
+    {
+      "text": "With AI, describe your workflow, or drop in an S O P,",
+      "caps": "With *AI, | describe your *workflow, | or drop in an *SOP,"
+    },
+    {
+      "text": "and watch a B P M N two point oh diagram generate in seconds.",
+      "caps": "and watch a | *BPMN 2.0 diagram | *generate in seconds.",
+      "gap": 0.26
+    },
+    {
+      "text": "It maps out pools, lanes, gateways, and service tasks,",
+      "caps": "It maps out | *pools, | *lanes, | *gateways, | and *service tasks,"
+    },
+    {
+      "text": "then turns plain English handoffs into clean, standard logic.",
+      "caps": "then turns | plain English *handoffs | into clean, *standard logic.",
+      "gap": 0.26
+    },
+    {
+      "text": "Better yet, AI helps you review edge cases, spot missing steps,",
+      "caps": "Better yet, | AI reviews *edge cases, | spots *missing steps,"
+    },
+    {
+      "text": "and export portable B P M N two point oh X M L.",
+      "caps": "and export portable | *BPMN 2.0 *XML.",
+      "gap": 0.28
+    },
+    {
+      "text": "You stay the architect. AI just skips the blank-page grind.",
+      "caps": "You stay the *architect. | AI skips the | *blank-page grind."
+    },
+    {
+      "text": "Try it on your next process.",
+      "caps": "Try it on | your *next process.",
+      "gap": 0.25
+    }
+  ]
+}

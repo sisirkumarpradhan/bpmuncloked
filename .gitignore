@@ -1,0 +1,13 @@
+# Large generated media and caches
+out/
+faceless-shorts-skill.zip
+*/renders/
+*/review/
+*/data/*.wav
+*/data/cues.json
+*.mp4
+*.wav
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

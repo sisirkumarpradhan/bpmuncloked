@@ -1,0 +1,244 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: 'Inter'; font-weight: 900; src: url('fonts/Inter-Black.otf'); }
+@font-face { font-family: 'Inter'; font-weight: 800; src: url('fonts/Inter-ExtraBold.otf'); }
+html, body { margin: 0; background: #000; }
+canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="v" width="1080" height="1920"></canvas>
+<canvas id="h" width="1280" height="720"></canvas>
+<script>
+const TAU = Math.PI * 2;
+function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+
+function drawGear(c, cx, cy, r, teeth, rot, color) {
+  c.save(); c.translate(cx, cy); c.rotate(rot); c.fillStyle = color;
+  c.beginPath();
+  for (let i = 0; i < teeth; i++) {
+    const a0 = (i / teeth) * TAU, a1 = a0 + (0.28 / teeth) * TAU, a2 = a0 + (0.5 / teeth) * TAU, a3 = a0 + (0.78 / teeth) * TAU;
+    const ri = r * 0.72, ro = r;
+    if (i === 0) c.moveTo(Math.cos(a0) * ri, Math.sin(a0) * ri);
+    c.lineTo(Math.cos(a1) * ro, Math.sin(a1) * ro);
+    c.lineTo(Math.cos(a2) * ro, Math.sin(a2) * ro);
+    c.lineTo(Math.cos(a3) * ri, Math.sin(a3) * ri);
+  }
+  c.closePath(); c.fill();
+  c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(0, 0, r * 0.34, 0, TAU); c.fill();
+  c.restore();
+}
+
+function drawUserIcon(c, cx, cy, col) {
+  c.save(); c.fillStyle = col;
+  c.beginPath(); c.arc(cx, cy - 6, 5.5, 0, TAU); c.fill();
+  c.beginPath(); c.moveTo(cx - 9, cy + 8); c.quadraticCurveTo(cx - 9, cy - 1, cx, cy - 1); c.quadraticCurveTo(cx + 9, cy - 1, cx + 9, cy + 8); c.closePath(); c.fill();
+  c.restore();
+}
+
+function arrow(c, pts, col = '#0F172A', lw = 3.5) {
+  c.strokeStyle = col; c.lineWidth = lw; c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath(); c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+  c.stroke();
+  const a = pts[pts.length - 2], b = pts[pts.length - 1], ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  c.save(); c.translate(b[0], b[1]); c.rotate(ang); c.fillStyle = col;
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(-12, -7); c.lineTo(-12, 7); c.closePath(); c.fill(); c.restore();
+}
+
+// Reusable crisp valid BPMN 2.0 pool card (w=880, h=520 coordinate space)
+function drawBpmnCard(c, x, y, sc = 1) {
+  c.save(); c.translate(x, y); c.scale(sc, sc);
+  const W = 880, H = 520, HDR = 46, LHDR = 42, lh = H / 3;
+  // Shadow & card body
+  c.shadowColor = 'rgba(14,165,233,0.32)'; c.shadowBlur = 44; c.shadowOffsetY = 16;
+  c.fillStyle = '#FFFFFF'; rr(c, 0, 0, W, H, 18); c.fill();
+  c.shadowBlur = 0; c.shadowOffsetY = 0;
+
+  // Lanes
+  const lanes = ['Customer', 'Operations', 'ERP System'];
+  for (let i = 0; i < 3; i++) {
+    const ly = i * lh;
+    c.fillStyle = i % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
+    c.fillRect(HDR, ly, W - HDR, lh);
+    c.fillStyle = '#EFF6FF';
+    c.fillRect(HDR, ly, LHDR, lh);
+    if (i > 0) { c.strokeStyle = '#CBD5E1'; c.lineWidth = 2; c.beginPath(); c.moveTo(HDR, ly); c.lineTo(W, ly); c.stroke(); }
+    c.strokeStyle = '#CBD5E1'; c.lineWidth = 1.8; c.beginPath(); c.moveTo(HDR + LHDR, ly); c.lineTo(HDR + LHDR, ly + lh); c.stroke();
+    c.save(); c.translate(HDR + LHDR / 2, ly + lh / 2); c.rotate(-Math.PI / 2);
+    c.fillStyle = '#475569'; c.font = '800 18px Inter'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(lanes[i], 0, 1); c.restore();
+  }
+  // Pool header
+  c.fillStyle = '#0F172A'; rr(c, 0, 0, HDR, H, [18, 0, 0, 18]); c.fill();
+  c.save(); c.translate(HDR / 2, H / 2); c.rotate(-Math.PI / 2);
+  c.fillStyle = '#FFFFFF'; c.font = '900 20px Inter'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText('ORDER PROCESSING', 0, 1); c.restore();
+
+  // Outer pool border
+  c.strokeStyle = '#0F172A'; c.lineWidth = 3.5; rr(c, 0, 0, W, H, 18); c.stroke();
+
+  const cy = [lh * 0.5, lh * 1.5, lh * 2.5];
+  // Orthogonal arrows
+  arrow(c, [[174, cy[0]], [218, cy[0]]]);
+  arrow(c, [[304, cy[0] + 44], [304, cy[0] + 82], [234, cy[0] + 82], [234, cy[1] - 44]]);
+  arrow(c, [[320, cy[1]], [376, cy[1]]]);
+  arrow(c, [[420, cy[1] + 44], [420, cy[2] - 44]]);
+  arrow(c, [[512, cy[2]], [718, cy[2]]]);
+  arrow(c, [[464, cy[1]], [540, cy[1]]]);
+  arrow(c, [[626, cy[1] - 44], [626, cy[0] + 44]], '#10B981');
+  arrow(c, [[712, cy[0]], [762, cy[0]]], '#10B981');
+
+  // Start event
+  c.fillStyle = '#ECFDF5'; c.strokeStyle = '#10B981'; c.lineWidth = 4;
+  c.beginPath(); c.arc(150, cy[0], 24, 0, TAU); c.fill(); c.stroke();
+
+  // Submit Order
+  const task = (tx, ty, tw, th, lines, opts = {}) => {
+    c.save();
+    if (opts.glow) { c.shadowColor = opts.glow; c.shadowBlur = 24; }
+    c.fillStyle = opts.bg || '#FFFFFF'; c.strokeStyle = opts.stroke || '#0F172A'; c.lineWidth = opts.lw || 3;
+    rr(c, tx, ty, tw, th, 14); c.fill(); c.shadowBlur = 0; c.stroke();
+    if (opts.user) drawUserIcon(c, tx + 22, ty + 20, '#2563EB');
+    if (opts.service) { drawGear(c, tx + 22, ty + 20, 11, 8, 0.3, '#0EA5E9'); drawGear(c, tx + 38, ty + 31, 8, 7, -0.2, '#2563EB'); }
+    c.fillStyle = '#0F172A'; c.font = '800 20px Inter'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    const base = opts.user || opts.service ? 8 : 0;
+    lines.forEach((ln, idx) => c.fillText(ln, tx + tw / 2, ty + th / 2 + base + (idx - (lines.length - 1) / 2) * 24));
+    c.restore();
+  };
+  task(218, cy[0] - 44, 172, 88, ['Submit', 'Order']);
+  task(540, cy[0] - 44, 172, 88, ['Notify', 'Customer'], { bg: '#ECFDF5', stroke: '#10B981', lw: 3.5 });
+  // End No
+  c.fillStyle = '#FFF1F2'; c.strokeStyle = '#E11D48'; c.lineWidth = 7;
+  c.beginPath(); c.arc(786, cy[0], 22, 0, TAU); c.fill(); c.stroke();
+
+  task(148, cy[1] - 44, 172, 88, ['Review', 'Order'], { user: true });
+  // Exclusive Gateway X (glowing)
+  c.save(); c.translate(420, cy[1]);
+  c.shadowColor = '#2563EB'; c.shadowBlur = 26;
+  c.fillStyle = '#EFF6FF'; c.strokeStyle = '#2563EB'; c.lineWidth = 4;
+  c.beginPath(); c.moveTo(0, -44); c.lineTo(44, 0); c.lineTo(0, 44); c.lineTo(-44, 0); c.closePath(); c.fill(); c.shadowBlur = 0; c.stroke();
+  c.strokeStyle = '#2563EB'; c.lineWidth = 6; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(-13, -13); c.lineTo(13, 13); c.moveTo(13, -13); c.lineTo(-13, 13); c.stroke();
+  c.restore();
+  c.fillStyle = '#475569'; c.font = '800 16px Inter'; c.textAlign = 'center'; c.textBaseline = 'bottom';
+  c.fillText('Approved?', 420, cy[1] - 50);
+  c.fillStyle = '#E11D48'; c.font = '800 18px Inter'; c.fillText('No', 498, cy[1] - 10);
+  c.fillStyle = '#10B981'; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText('Yes', 436, cy[1] + 74);
+
+  task(540, cy[1] - 44, 172, 88, ['Request', 'Changes']);
+  task(328, cy[2] - 44, 184, 88, ['Charge &', 'Fulfill'], { service: true, bg: '#E0F2FE', stroke: '#0EA5E9', glow: 'rgba(14,165,233,0.45)', lw: 3.5 });
+  // End OK
+  c.fillStyle = '#F1F5F9'; c.strokeStyle = '#0F172A'; c.lineWidth = 8;
+  c.beginPath(); c.arc(744, cy[2], 24, 0, TAU); c.fill(); c.stroke();
+
+  c.restore();
+}
+
+function drawDots(c, w, h, step = 44) {
+  c.fillStyle = 'rgba(148,163,184,0.18)';
+  for (let y = 24; y < h; y += step) for (let x = 24; x < w; x += step) {
+    c.beginPath(); c.arc(x, y, 2.2, 0, TAU); c.fill();
+  }
+}
+
+window.renderThumbs = async () => {
+  await document.fonts.load('900 120px Inter');
+  await document.fonts.load('800 60px Inter');
+
+  // ── 1) VERTICAL THUMBNAIL (1080 x 1920) ──
+  const cv = document.getElementById('v'), c = cv.getContext('2d');
+  const bg = c.createLinearGradient(0, 0, 0, 1920);
+  bg.addColorStop(0, '#0B1120'); bg.addColorStop(0.55, '#0F172A'); bg.addColorStop(1, '#102446');
+  c.fillStyle = bg; c.fillRect(0, 0, 1080, 1920);
+  const g1 = c.createRadialGradient(540, 360, 40, 540, 360, 680);
+  g1.addColorStop(0, 'rgba(37,99,235,0.42)'); g1.addColorStop(1, 'rgba(15,23,42,0)');
+  c.fillStyle = g1; c.fillRect(0, 0, 1080, 1200);
+  const g2 = c.createRadialGradient(540, 1200, 60, 540, 1200, 640);
+  g2.addColorStop(0, 'rgba(14,165,233,0.28)'); g2.addColorStop(1, 'rgba(15,23,42,0)');
+  c.fillStyle = g2; c.fillRect(0, 600, 1080, 1320);
+  drawDots(c, 1080, 1920, 48);
+
+  // Top Pill
+  c.fillStyle = '#38BDF8'; rr(c, 270, 215, 540, 74, 37); c.fill();
+  c.fillStyle = '#0F172A'; c.font = '900 34px Inter'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText('AI  →  BPMN 2.0', 540, 254);
+
+  // Big High-CTR Title
+  c.fillStyle = '#FFFFFF'; c.font = '900 118px Inter';
+  c.fillText('HOURS TO', 540, 415);
+  const tg = c.createLinearGradient(200, 0, 880, 0);
+  tg.addColorStop(0, '#38BDF8'); tg.addColorStop(1, '#34D399');
+  c.fillStyle = tg; c.font = '900 132px Inter';
+  c.fillText('SECONDS.', 540, 558);
+
+  c.fillStyle = '#CBD5E1'; c.font = '800 42px Inter';
+  c.fillText('From messy SOP to valid diagram', 540, 658);
+
+  // Centerpiece crisp BPMN 2.0 diagram card
+  drawBpmnCard(c, 70, 770, 1.07);
+
+  // Floating amber-to-emerald pills
+  c.fillStyle = 'rgba(245,158,11,0.16)'; c.strokeStyle = '#F59E0B'; c.lineWidth = 4;
+  rr(c, 80, 1410, 430, 84, 42); c.fill(); c.stroke();
+  c.fillStyle = '#FDE68A'; c.font = '900 32px Inter'; c.fillText('⚠ Spot Missing Steps', 295, 1454);
+
+  c.fillStyle = 'rgba(16,185,129,0.18)'; c.strokeStyle = '#10B981'; c.lineWidth = 4;
+  rr(c, 550, 1410, 450, 84, 42); c.fill(); c.stroke();
+  c.fillStyle = '#6EE7B7'; c.font = '900 32px Inter'; c.fillText('</> Export BPMN XML', 775, 1454);
+
+  // Bottom Hook
+  c.fillStyle = '#FFFFFF'; c.font = '900 48px Inter';
+  c.fillText('AI drafts. You architect.', 540, 1615);
+
+  // ── 2) LANDSCAPE THUMBNAIL (1280 x 720) ──
+  const ch = document.getElementById('h'), k = ch.getContext('2d');
+  const hbg = k.createLinearGradient(0, 0, 1280, 720);
+  hbg.addColorStop(0, '#0B1120'); hbg.addColorStop(1, '#102446');
+  k.fillStyle = hbg; k.fillRect(0, 0, 1280, 720);
+  const hg = k.createRadialGradient(930, 360, 40, 930, 360, 560);
+  hg.addColorStop(0, 'rgba(14,165,233,0.36)'); hg.addColorStop(1, 'rgba(15,23,42,0)');
+  k.fillStyle = hg; k.fillRect(400, 0, 880, 720);
+  drawDots(k, 1280, 720, 40);
+
+  // Left copy
+  k.fillStyle = '#38BDF8'; rr(k, 64, 92, 300, 54, 27); k.fill();
+  k.fillStyle = '#0F172A'; k.font = '900 26px Inter'; k.textAlign = 'center'; k.textBaseline = 'middle';
+  k.fillText('AI  →  BPMN 2.0', 214, 120);
+
+  k.textAlign = 'left';
+  k.fillStyle = '#FFFFFF'; k.font = '900 72px Inter';
+  k.fillText('STOP', 64, 232);
+  k.fillText('DRAWING', 64, 314);
+  const ltg = k.createLinearGradient(64, 0, 520, 0);
+  ltg.addColorStop(0, '#38BDF8'); ltg.addColorStop(1, '#34D399');
+  k.fillStyle = ltg; k.font = '900 76px Inter';
+  k.fillText('MANUALLY.', 64, 402);
+
+  k.fillStyle = '#CBD5E1'; k.font = '800 28px Inter';
+  k.fillText('Messy SOP  →  Valid BPMN + XML', 66, 480);
+
+  // Feature chips
+  k.fillStyle = 'rgba(16,185,129,0.2)'; k.strokeStyle = '#10B981'; k.lineWidth = 3;
+  rr(k, 64, 540, 224, 58, 29); k.fill(); k.stroke();
+  k.fillStyle = '#6EE7B7'; k.font = '900 24px Inter'; k.textAlign = 'center';
+  k.fillText('✓ Pools & Lanes', 176, 570);
+
+  k.fillStyle = 'rgba(56,189,248,0.18)'; k.strokeStyle = '#38BDF8'; k.lineWidth = 3;
+  rr(k, 306, 540, 210, 58, 29); k.fill(); k.stroke();
+  k.fillStyle = '#BAE6FD'; k.font = '900 24px Inter';
+  k.fillText('</> XML Export', 411, 570);
+
+  // Right floating diagram card
+  k.save(); k.translate(930, 360); k.rotate(-0.025);
+  drawBpmnCard(k, -335, -200, 0.76);
+  k.restore();
+
+  return { v: cv.toDataURL('image/png'), h: ch.toDataURL('image/png') };
+};
+</script>
+</body>
+</html>

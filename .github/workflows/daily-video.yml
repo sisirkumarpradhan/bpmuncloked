@@ -1,0 +1,133 @@
+name: Daily Faceless Short (2 PM IST)
+
+on:
+  schedule:
+    # 08:30 UTC = 14:00 IST (2:00 PM Asia/Kolkata; IST has no DST)
+    - cron: '30 8 * * *'
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: 'Optional custom BPM / BPMN / AI workflow topic (leave blank to auto-pick)'
+        required: false
+        type: string
+        default: ''
+      style:
+        description: 'Video style (auto picks the best fast 2D style for the topic)'
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - inside-out
+          - stick-story
+          - paper-atlas
+          - deep-dive
+          - night-file
+          - tall-tale
+      allow_3d:
+        description: 'Allow auto mode to pick 3D styles (slower on CPU runners)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-faceless-short
+  cancel-in-progress: false
+
+jobs:
+  generate-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Ensure ffmpeg is installed
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+
+      - name: Ensure Google Chrome is available
+        run: |
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME_BIN" ]; then
+            echo "Installing Chrome..."
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq wget gnupg
+            wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo apt-get install -y -qq /tmp/chrome.deb || sudo apt-get -f install -y -qq
+            rm -f /tmp/chrome.deb
+            CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable)"
+          fi
+          echo "CHROME=$CHROME_BIN" >> "$GITHUB_ENV"
+          echo "Using Chrome: $CHROME_BIN"
+
+      - name: Cache Faceless Shorts venv & models (Kokoro + Whisper)
+        uses: actions/cache@v4
+        with:
+          path: ~/.faceless-shorts
+          key: faceless-shorts-${{ runner.os }}-py311-v1
+
+      - name: Verify/setup Faceless Shorts toolchain
+        run: |
+          chmod +x faceless-shorts-skill/faceless-shorts/scripts/*.sh faceless-shorts-skill/faceless-shorts/scripts/py
+          bash faceless-shorts-skill/faceless-shorts/scripts/setup.sh
+
+      - name: Generate daily BPM / BPMN / AI video
+        id: gen
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          INPUT_TOPIC: ${{ github.event.inputs.topic || '' }}
+          INPUT_STYLE: ${{ github.event.inputs.style || 'auto' }}
+          ALLOW_3D: ${{ github.event.inputs.allow_3d || 'false' }}
+        run: |
+          python3 automation/generate_video.py
+
+      - name: Upload video artifact bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: faceless-short-${{ steps.gen.outputs.date }}-${{ steps.gen.outputs.slug }}
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            ${{ steps.gen.outputs.project_dir }}/renders/*.mp4
+            ${{ steps.gen.outputs.project_dir }}/renders/cover.jpg
+            ${{ steps.gen.outputs.project_dir }}/review/all.jpg
+            ${{ steps.gen.outputs.project_dir }}/meta.json
+            ${{ steps.gen.outputs.project_dir }}/POST_COPY.md
+            ${{ steps.gen.outputs.project_dir }}/script.json
+
+      - name: Commit updated topic history
+        run: |
+          if [ -n "$(git status --porcelain automation/history.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add automation/history.json
+            git commit -m "chore: record daily video '${{ steps.gen.outputs.slug }}' [skip ci]"
+            git push || echo "::warning::Could not push automation/history.json (check repository permissions)."
+          fi
+
+      - name: Write job summary
+        if: always() && steps.gen.outputs.post_copy != ''
+        run: |
+          cat "${{ steps.gen.outputs.post_copy }}" >> "$GITHUB_STEP_SUMMARY"

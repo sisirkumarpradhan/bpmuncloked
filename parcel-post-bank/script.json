@@ -1,0 +1,29 @@
+{
+  "title": "The Guy Who Mailed an Entire Bank",
+  "voice": "am_michael",
+  "speed": 1.05,
+  "lead": 0.3,
+  "outro": 1.0,
+  "gap": 0.16,
+  "music": "bounce",
+  "sources": [
+    "USPS Historian, 'Building a Bank by Mail' (1916): W.H. Coltharp mailed ~15,000 pressed bricks (~37.5 tons) from Salt Lake City to Vernal, Utah, via Parcel Post in 50-lb crates of 10 bricks each at ~54 cents per crate, less than half the freight rate because Parcel Post charged straight-line distance (~125 mi) rather than the ~400-mi overland route; on November 7, 1916, Second Assistant Postmaster General Otto Praeger capped shipments at 200 lbs per sender per day to one recipient.",
+    "Utah Division of State History / Bank of Vernal (3 West Main Street, Vernal, Utah): known as the 'Parcel Post Bank', completed in late 1916 and still standing today; townspeople acted as recipients to receive the remaining crates after the 200-lb daily cap."
+  ],
+  "lines": [
+    { "text": "In 1916, a guy in Utah mailed himself an entire bank.", "caps": "In 1916, | a guy | in Utah | mailed | himself | an entire | bank." },
+    { "text": "One brick at a time.", "caps": "One | brick | at a time." },
+    { "text": "See, his town had no railroad,", "caps": "See, | his town | had no | railroad," },
+    { "text": "so hauling bricks by freight cost a fortune.", "caps": "so | hauling | bricks | by freight | cost | a fortune." },
+    { "text": "Then he spotted a loophole.", "caps": "Then he | spotted | a loophole." },
+    { "text": "The post office charged straight-line miles,", "caps": "The post | office | charged | straight-line | miles," },
+    { "text": "cutting the price in half.", "caps": "cutting | the price | in half." },
+    { "text": "So he wrapped fifteen thousand bricks,", "caps": "So he | wrapped | 15,000 | bricks," },
+    { "text": "packed ten in each crate under fifty pounds,", "caps": "packed | 10 | in each | crate | under | 50 pounds," },
+    { "text": "and slapped fifty-four cents on every box.", "caps": "and slapped | 54 cents | on every | box." },
+    { "text": "Tons of bricks flooded the mail train,", "caps": "Tons of | bricks | flooded | the mail | train," },
+    { "text": "until Washington capped mail at two hundred pounds a day.", "caps": "until | Washington | capped | mail at | 200 pounds | a day." },
+    { "text": "So he mailed the rest to his neighbors,", "caps": "So he | mailed | the rest | to his | neighbors," },
+    { "text": "and that bank still stands today.", "caps": "and that | bank | still | stands | today.", "gap": 0.25 }
+  ]
+}

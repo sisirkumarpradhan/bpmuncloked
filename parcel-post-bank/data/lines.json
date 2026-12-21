@@ -1,0 +1,91 @@
+{
+ "duration": 36.086,
+ "voice": "am_michael",
+ "speed": 1.05,
+ "lines": [
+  {
+   "i": 0,
+   "text": "In 1916, a guy in Utah mailed himself an entire bank.",
+   "start": 0.3,
+   "end": 4.873
+  },
+  {
+   "i": 1,
+   "text": "One brick at a time.",
+   "start": 5.033,
+   "end": 6.207
+  },
+  {
+   "i": 2,
+   "text": "See, his town had no railroad,",
+   "start": 6.367,
+   "end": 8.187
+  },
+  {
+   "i": 3,
+   "text": "so hauling bricks by freight cost a fortune.",
+   "start": 8.677,
+   "end": 11.133
+  },
+  {
+   "i": 4,
+   "text": "Then he spotted a loophole.",
+   "start": 11.293,
+   "end": 12.665
+  },
+  {
+   "i": 5,
+   "text": "The post office charged straight-line miles,",
+   "start": 12.825,
+   "end": 15.235
+  },
+  {
+   "i": 6,
+   "text": "cutting the price in half.",
+   "start": 15.615,
+   "end": 16.965
+  },
+  {
+   "i": 7,
+   "text": "So he wrapped fifteen thousand bricks,",
+   "start": 17.125,
+   "end": 19.055
+  },
+  {
+   "i": 8,
+   "text": "packed ten in each crate under fifty pounds,",
+   "start": 19.495,
+   "end": 21.995
+  },
+  {
+   "i": 9,
+   "text": "and slapped fifty-four cents on every box.",
+   "start": 22.365,
+   "end": 24.97
+  },
+  {
+   "i": 10,
+   "text": "Tons of bricks flooded the mail train,",
+   "start": 25.13,
+   "end": 27.12
+  },
+  {
+   "i": 11,
+   "text": "until Washington capped mail at two hundred pounds a day.",
+   "start": 27.66,
+   "end": 30.77
+  },
+  {
+   "i": 12,
+   "text": "So he mailed the rest to his neighbors,",
+   "start": 30.93,
+   "end": 32.66
+  },
+  {
+   "i": 13,
+   "text": "and that bank still stands today.",
+   "start": 33.01,
+   "end": 34.836
+  }
+ ]
+}

@@ -1,0 +1,61 @@
+{
+ "duration": 37.805,
+ "voice": "am_michael",
+ "speed": 1.12,
+ "lines": [
+  {
+   "i": 0,
+   "text": "Turning a messy business process into a clean B P M N diagram used to take hours.",
+   "start": 0.24,
+   "end": 5.761
+  },
+  {
+   "i": 1,
+   "text": "With AI, describe your workflow, or drop in an S O P,",
+   "start": 5.981,
+   "end": 9.811
+  },
+  {
+   "i": 2,
+   "text": "and watch a B P M N two point oh diagram generate in seconds.",
+   "start": 10.351,
+   "end": 14.581
+  },
+  {
+   "i": 3,
+   "text": "It maps out pools, lanes, gateways, and service tasks,",
+   "start": 14.841,
+   "end": 18.431
+  },
+  {
+   "i": 4,
+   "text": "then turns plain English handoffs into clean, standard logic.",
+   "start": 18.861,
+   "end": 22.335
+  },
+  {
+   "i": 5,
+   "text": "Better yet, AI helps you review edge cases, spot missing steps,",
+   "start": 22.595,
+   "end": 26.755
+  },
+  {
+   "i": 6,
+   "text": "and export portable B P M N two point oh X M L.",
+   "start": 27.085,
+   "end": 30.918
+  },
+  {
+   "i": 7,
+   "text": "You stay the architect. AI just skips the blank-page grind.",
+   "start": 31.198,
+   "end": 34.877
+  },
+  {
+   "i": 8,
+   "text": "Try it on your next process.",
+   "start": 35.097,
+   "end": 36.705
+  }
+ ]
+}
