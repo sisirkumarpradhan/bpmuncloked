@@ -117,6 +117,15 @@ jobs:
             ${{ steps.gen.outputs.project_dir }}/POST_COPY.md
             ${{ steps.gen.outputs.project_dir }}/script.json
 
+      - name: Upload video bundle to Google Drive (optional)
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+        run: |
+          python3 automation/upload_gdrive.py "${{ steps.gen.outputs.project_dir }}" "${{ steps.gen.outputs.date }}_${{ steps.gen.outputs.slug }}"
+
       - name: Commit updated topic history
         run: |
           if [ -n "$(git status --porcelain automation/history.json)" ]; then

@@ -48,6 +48,38 @@ git push -u origin main
      - `POST_COPY.md` (title, caption, hashtags)
      - `meta.json` and `script.json`
 
+## Optional: Auto-save every daily video to Google Drive
+
+Every run automatically uploads to Google Drive if these 4 repository secrets are set (if they aren't set yet, the Drive step cleanly skips without failing the workflow):
+
+- `GDRIVE_CLIENT_ID`
+- `GDRIVE_CLIENT_SECRET`
+- `GDRIVE_REFRESH_TOKEN`
+- `GDRIVE_FOLDER_ID`
+
+*(This uses an OAuth2 refresh token with the minimal `drive.file` scope — so it works on personal `@gmail.com` Drive accounts and Google Workspace alike. Service accounts don't work on personal Gmail Drives because they have 0 GB storage quota.)*
+
+### One-time setup (~5 minutes)
+1. **Create a Drive folder** (e.g. `BPM Unlocked Shorts`) and copy its ID from the URL:
+   `https://drive.google.com/drive/folders/<THIS_IS_GDRIVE_FOLDER_ID>`
+2. **Create a Google Cloud OAuth Desktop client**:
+   - Open https://console.cloud.google.com/ → create or select a project.
+   - **APIs & Services → Library** → enable **Google Drive API**.
+   - **Google Auth platform / OAuth consent screen**:
+     - Choose **External**, fill in app name + your email, save.
+     - Under **Audience**, click **Publish app** (so your refresh token doesn't expire every 7 days in Testing mode; for personal single-user use you do not need Google verification).
+   - **Clients / Credentials → Create Credentials → OAuth client ID** → Application type: **Desktop app**.
+   - Copy the **Client ID** and **Client Secret**.
+3. **Get your refresh token locally** (opens your browser once; no extra packages needed):
+   ```powershell
+   python automation/get_gdrive_token.py
+   ```
+   If Google warns *"Google hasn't verified this app"*, click **Continue** (it's your own app), grant Drive file access, and copy the printed refresh token.
+4. **Add all 4 secrets** in GitHub → **Settings → Secrets and variables → Actions → New repository secret**:
+   `GDRIVE_CLIENT_ID`, `GDRIVE_CLIENT_SECRET`, `GDRIVE_REFRESH_TOKEN`, `GDRIVE_FOLDER_ID`.
+
+On the next run, a dated subfolder (`YYYY-MM-DD_<slug>`) containing the MP4, `cover.jpg`, `all.jpg`, `POST_COPY.md`, `meta.json`, and `script.json` is uploaded automatically, and direct Drive links appear in the run **Summary**.
+
 ## Notes
 - **Schedule:** `08:30 UTC` = `14:00 IST` (2:00 PM daily). GitHub Actions scheduled crons can start a few minutes after the exact minute during peak load.
 - **2D vs 3D styles:** Auto mode defaults to the fast 2D styles (`inside-out`, `stick-story`, `paper-atlas`) because GitHub-hosted `ubuntu-latest` runners have no GPU. To allow 3D styles (`deep-dive`, `night-file`, `tall-tale`), pass `allow_3d: true` (or choose one explicitly) in **Run workflow**; they render via CPU software WebGL (`SOFTWARE_GL=1`) and take noticeably longer.
