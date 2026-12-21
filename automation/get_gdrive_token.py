@@ -13,6 +13,7 @@ from __future__ import annotations
 import http.server
 import json
 import secrets
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -96,8 +97,15 @@ def main() -> None:
         }
     ).encode("utf-8")
     req = urllib.request.Request(TOKEN_URL, data=data, method="POST")
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        tokens = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            tokens = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise SystemExit(
+            f"\nGoogle token exchange failed (HTTP {exc.code}):\n{detail}\n"
+            "Double-check that your Client ID and Client Secret match the same Desktop app OAuth client."
+        ) from exc
 
     refresh_token = tokens.get("refresh_token")
     if not refresh_token:

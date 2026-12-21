@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -71,11 +72,24 @@ def api_json(url: str, token: str, *, method: str = "GET", payload: dict | None 
         raise RuntimeError(f"Google Drive API HTTP {exc.code} on {method} {url}: {detail}") from exc
 
 
-def find_or_create_folder(token: str, name: str, parent_id: str) -> str:
+def extract_folder_id(raw: str) -> str:
+    """Accept either a bare Drive folder ID or a full folders/<ID> URL."""
+    val = raw.strip().strip("/")
+    m = re.search(r"/folders/([a-zA-Z0-9_-]+)", val)
+    if m:
+        return m.group(1)
+    m = re.search(r"[?&]id=([a-zA-Z0-9_-]+)", val)
+    if m:
+        return m.group(1)
+    return val
+
+
+def find_or_create_folder(token: str, name: str, parent_id: str | None = None) -> str:
     safe_name = name.replace("'", "\\'")
+    parent_clause = f"and '{parent_id}' in parents " if parent_id else ""
     q = (
         f"name = '{safe_name}' and mimeType = 'application/vnd.google-apps.folder' "
-        f"and '{parent_id}' in parents and trashed = false"
+        f"{parent_clause}and trashed = false"
     )
     params = urllib.parse.urlencode(
         {
@@ -90,15 +104,18 @@ def find_or_create_folder(token: str, name: str, parent_id: str) -> str:
     if files:
         return files[0]["id"]
 
+    payload: dict = {
+        "name": name,
+        "mimeType": "application/vnd.google-apps.folder",
+    }
+    if parent_id:
+        payload["parents"] = [parent_id]
+
     created = api_json(
         f"{FILES_URL}?supportsAllDrives=true&fields=id,name",
         token,
         method="POST",
-        payload={
-            "name": name,
-            "mimeType": "application/vnd.google-apps.folder",
-            "parents": [parent_id],
-        },
+        payload=payload,
     )
     return created["id"]
 
@@ -172,7 +189,8 @@ def main() -> None:
     client_id = os.environ.get("GDRIVE_CLIENT_ID", "").strip()
     client_secret = os.environ.get("GDRIVE_CLIENT_SECRET", "").strip()
     refresh_token = os.environ.get("GDRIVE_REFRESH_TOKEN", "").strip()
-    root_folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
+    root_folder_id = extract_folder_id(os.environ.get("GDRIVE_FOLDER_ID", ""))
+    app_folder_name = os.environ.get("GDRIVE_APP_FOLDER_NAME", "BPM Unlocked Shorts").strip() or "BPM Unlocked Shorts"
 
     missing = [
         name
@@ -180,7 +198,6 @@ def main() -> None:
             ("GDRIVE_CLIENT_ID", client_id),
             ("GDRIVE_CLIENT_SECRET", client_secret),
             ("GDRIVE_REFRESH_TOKEN", refresh_token),
-            ("GDRIVE_FOLDER_ID", root_folder_id),
         )
         if not val
     ]
@@ -196,7 +213,22 @@ def main() -> None:
         raise RuntimeError(f"No output files found to upload under {proj}")
 
     token = get_access_token(client_id, client_secret, refresh_token)
-    folder_id = find_or_create_folder(token, subfolder, root_folder_id)
+    parent_id = None
+    if root_folder_id:
+        try:
+            folder_id = find_or_create_folder(token, subfolder, root_folder_id)
+            parent_id = root_folder_id
+        except RuntimeError as exc:
+            if "HTTP 404" not in str(exc) and "HTTP 403" not in str(exc):
+                raise
+            log(
+                f"Configured GDRIVE_FOLDER_ID is not accessible under the drive.file scope "
+                f"(manually created folders are hidden from drive.file). "
+                f"Using/creating app-owned folder '{app_folder_name}' in My Drive instead."
+            )
+    if parent_id is None:
+        base_id = find_or_create_folder(token, app_folder_name, None)
+        folder_id = find_or_create_folder(token, subfolder, base_id)
     folder_url = f"https://drive.google.com/drive/folders/{folder_id}"
     log(f"Uploading {len(files)} file(s) to Google Drive folder '{subfolder}' ({folder_url})")
 
