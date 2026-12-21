@@ -22,7 +22,9 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +37,30 @@ FAST_2D_STYLES = ["inside-out", "stick-story", "paper-atlas"]
 SLOW_3D_STYLES = ["deep-dive", "night-file", "tall-tale"]
 ALL_STYLES = FAST_2D_STYLES + SLOW_3D_STYLES
 
+CONTENT_PILLARS: list[tuple[str, str]] = [
+    (
+        "bpm",
+        "BPM (Business Process Management): process governance, KPIs, bottlenecks, process mining, end-to-end orchestration, Centers of Excellence, or ROI.",
+    ),
+    (
+        "ai",
+        "AI in workflows & BPM: AI agents, agentic orchestration, GenAI copilots, RAG in approvals, human-in-the-loop controls, or intelligent document processing.",
+    ),
+    (
+        "signavio",
+        "SAP Signavio: Process Manager, Process Intelligence, Process Insights, Process Governance, Value Accelerators, BPMN collaboration, Joule/AI capabilities, or ERP transformation.",
+    ),
+    (
+        "process_modeling",
+        "Process Modeling & BPMN 2.0: exclusive/parallel/inclusive/event-based gateways, pools & lanes, boundary events, subprocesses, exception handling, DMN, or common modeling mistakes.",
+    ),
+    (
+        "bpm_news",
+        "Latest news on BPM: recent announcements, product updates, process mining releases, SAP Signavio/ARIS/Celonis/Camunda news, or enterprise AI automation trends.",
+    ),
+]
+PILLAR_MAP = dict(CONTENT_PILLARS)
+TARGET_DURATION_RANGE = (40, 45)
 STYLE_GUIDE = {
     "inside-out": "Best for 'what happens inside a workflow / AI agent / BPMN engine' explainers with x-ray cutaways.",
     "stick-story": "Best for 'what would you do if...' survival/playbook steps, incident handling, and process checklists.",
@@ -202,25 +228,145 @@ def read_truncated(path: Path, limit: int = 16000) -> str:
     return txt[:limit] + f"\n/* ... truncated ({len(txt) - limit} chars omitted) ... */\n"
 
 
-def plan_topic_and_script(history: list[dict], forced_topic: str, forced_style: str, allow_3d: bool) -> dict:
+def fetch_bpm_news(history: list[dict], pillar: str, max_items: int = 8) -> list[dict]:
+    """Fetch recent BPM / SAP Signavio / Process Mining / AI workflow headlines from Google News RSS."""
+    if pillar == "signavio":
+        queries = ['"SAP Signavio" when:45d', '"Signavio" "process" when:60d']
+    else:
+        queries = [
+            '("Business Process Management" OR "BPMN" OR "process mining" OR "SAP Signavio") when:14d',
+            '("agentic workflow" OR "ARIS" OR "Camunda" OR "Celonis") "process" when:14d',
+        ]
+
+    past_text = " ".join(
+        f"{h.get('title', '')} {h.get('topic', '')}".lower() for h in history[-40:]
+    )
+    seen_titles: set[str] = set()
+    items: list[dict] = []
+
+    for query in queries:
+        url = (
+            "https://news.google.com/rss/search?"
+            + urllib.parse.urlencode({"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 BPMUnlockedBot/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                xml_bytes = resp.read()
+            root = ET.fromstring(xml_bytes)
+        except Exception as exc:
+            log(f"News RSS fetch skipped for query ({exc})")
+            continue
+
+        for elem in root.findall("./channel/item"):
+            raw_title = (elem.findtext("title") or "").strip()
+            pub_date = (elem.findtext("pubDate") or "").strip()
+            source_elem = elem.find("source")
+            source = (source_elem.text or "").strip() if source_elem is not None else ""
+            link = (elem.findtext("link") or "").strip()
+            if not raw_title:
+                continue
+            norm = re.sub(r"[^a-z0-9]+", " ", raw_title.lower()).strip()
+            if not norm or norm in seen_titles:
+                continue
+            # Skip headlines whose main phrasing already appeared in recent history
+            short_key = " ".join(norm.split()[:6])
+            if short_key and len(short_key) > 18 and short_key in past_text:
+                continue
+            seen_titles.add(norm)
+            items.append(
+                {
+                    "title": raw_title,
+                    "source": source or "News",
+                    "pub_date": pub_date,
+                    "link": link,
+                }
+            )
+            if len(items) >= max_items:
+                return items
+    return items
+
+
+def choose_pillar(history: list[dict], forced_pillar: str) -> str:
+    if forced_pillar in PILLAR_MAP:
+        return forced_pillar
+    # Rotate evenly across pillars by picking whichever pillar has been used least recently
+    recent = [h.get("pillar") for h in history[-len(CONTENT_PILLARS) * 2 :] if h.get("pillar") in PILLAR_MAP]
+    if not recent:
+        return CONTENT_PILLARS[len(history) % len(CONTENT_PILLARS)][0]
+    counts = {key: recent.count(key) for key, _ in CONTENT_PILLARS}
+    last_pillar = recent[-1]
+    min_count = min(counts.values())
+    candidates = [key for key, _ in CONTENT_PILLARS if counts[key] == min_count and key != last_pillar]
+    if not candidates:
+        candidates = [key for key, _ in CONTENT_PILLARS if counts[key] == min_count]
+    return candidates[0]
+
+
+def plan_topic_and_script(
+    history: list[dict],
+    forced_topic: str,
+    forced_style: str,
+    allow_3d: bool,
+    forced_pillar: str = "auto",
+) -> dict:
     allowed_styles = ALL_STYLES if (allow_3d or forced_style in SLOW_3D_STYLES) else FAST_2D_STYLES
     if forced_style in ALL_STYLES:
         allowed_styles = [forced_style]
 
-    past_topics = [f"- {h.get('date', '')}: {h.get('title', '')} ({h.get('topic', '')})" for h in history[-40:]]
+    pillar = choose_pillar(history, forced_pillar)
+    pillar_desc = PILLAR_MAP[pillar]
+
+    news_items: list[dict] = []
+    if not forced_topic and pillar in ("bpm_news", "signavio"):
+        log(f"Fetching recent headlines for pillar '{pillar}'...")
+        news_items = fetch_bpm_news(history, pillar)
+        log(f"Fetched {len(news_items)} fresh headline(s).")
+
+    news_block = ""
+    if news_items:
+        lines_news = [
+            f"- {n['title']} (Source: {n['source']}, Date: {n['pub_date']})"
+            for n in news_items
+        ]
+        if pillar == "bpm_news":
+            news_block = (
+                "\nToday's real BPM / Process Mining / AI news headlines (pick ONE headline as the basis of this video):\n"
+                + "\n".join(lines_news)
+                + "\nSTRICT ACCURACY RULE: Stick ONLY to facts present in the chosen headline/context — do NOT invent statistics, prices, quotes, or unverified launch details. Include the exact headline source and date in `script.sources`.\n"
+            )
+        else:
+            news_block = (
+                "\nRecent SAP Signavio headlines (optional inspiration if relevant; cite source & date if used):\n"
+                + "\n".join(lines_news)
+                + "\n"
+            )
+
+    past_topics = [
+        f"- {h.get('date', '')} [{h.get('pillar', 'general')}]: {h.get('title', '')} ({h.get('topic', '')})"
+        for h in history[-40:]
+    ]
     past_block = "\n".join(past_topics) if past_topics else "(none yet)"
     styles_block = "\n".join(f"- {s}: {STYLE_GUIDE[s]}" for s in allowed_styles)
 
-    topic_rule = (
-        f'Use this exact topic: "{forced_topic}".'
-        if forced_topic
-        else "Invent ONE fresh, specific, engaging topic in Business Process Management (BPM), BPMN 2.0, AI agents, workflow automation, SOPs, gateways, pools/lanes, human-in-the-loop approvals, or enterprise orchestration. Never repeat or closely rephrase the past topics listed below."
-    )
+    if forced_topic:
+        topic_rule = f'Use this exact topic: "{forced_topic}".'
+    elif pillar == "bpm_news" and not news_items:
+        topic_rule = (
+            "Focus on a timely, widely recognized trend in modern BPM (such as agentic AI orchestration, "
+            "process mining meeting LLMs, or continuous process transformation). Never invent fake breaking news, dates, or announcements."
+        )
+    else:
+        topic_rule = (
+            f"Focus this video on the content pillar **{pillar}** — {pillar_desc} "
+            "Invent ONE fresh, specific, high-value topic (or pick ONE real headline if listed below). "
+            "Never repeat or closely rephrase the past topics listed below."
+        )
 
-    prompt = f"""You are a senior short-form video writer for a channel called "BPM Unlocked" covering BPM, BPMN 2.0, and AI workflow automation.
+    prompt = f"""You are a senior short-form video writer for the YouTube channel "BPM Unlocked" (@BPMUnlocked), covering BPM, AI, SAP Signavio, Process Modeling (BPMN 2.0), and the latest BPM news.
 
 {topic_rule}
-
+{news_block}
 Allowed styles (pick the BEST match):
 {styles_block}
 
@@ -229,54 +375,57 @@ Already covered topics (do NOT repeat):
 
 Return ONLY valid JSON with this exact schema:
 {{
+  "pillar": "{pillar}",
   "topic": "concise topic description",
   "slug": "short-kebab-case-slug",
   "style": "one of {allowed_styles}",
   "why_style": "one sentence explaining why this style fits",
   "title": "YouTube Shorts title (punchy, under 70 chars)",
   "caption": "2-3 sentence social media description ending with #shorts",
-  "hashtags": ["#BPMN", "#BPM", "#AIAutomation", "#Workflows", "#ProcessAutomation", "#Shorts"],
+  "hashtags": ["#BPM", "#SAPSignavio", "#BPMN", "#AIAutomation", "#ProcessModeling", "#Shorts"],
   "cover_line_index": 0,
   "script": {{
     "title": "short internal title",
     "voice": "am_michael",
-    "speed": 1.06,
+    "speed": 1.03,
     "lead": 0.35,
     "outro": 0.85,
-    "gap": 0.26,
+    "gap": 0.28,
     "music": "bed",
-    "sources": ["brief accurate source or standard reference, e.g. OMG BPMN 2.0.2 Specification"],
+    "sources": ["brief accurate source, standard, or news publication + date"],
     "lines": [
       {{
-        "text": "Natural spoken line. Write acronyms spaced out if Kokoro pronounces them better (e.g. 'B P M N', 'S O P', 'A P I', 'X M L') and numbers as words ('two point oh', 'seven').",
+        "text": "Natural spoken line. Write acronyms spaced out if Kokoro pronounces them better (e.g. 'B P M N', 'B P M', 'S O P', 'A P I', 'X M L', 'S A P', 'D M N') and numbers as words ('two point oh', 'seven').",
         "caps": "1-3 word chunks separated by | with EXACTLY one *highlighted word per chunk, e.g. *BPMN 2.0 | IS *NOT | A FLOWCHART"
       }}
     ]
   }}
 }}
 
-Script quality rules:
-- Total length: 8 to 11 lines (~85 to 110 words total, ~30 to 40 seconds spoken).
-- Write conversationally like talking to a smart colleague — flowing sentences with connectors ("Wait,", "so", "which means", "but here's the catch").
-- Each line is a visual CUT (1.5 to 3.5 seconds). Split long sentences across 2 lines at commas or natural pauses.
-- Shape: punchy hook question or bold claim -> concrete visual mechanism -> common mistake/myth -> twist -> crisp final line that loops back to the start.
-- Every caption chunk in `caps` MUST have 1-3 words and at most/exactly one `*` marker on the emphasized word. Use normal readable acronyms in `caps` (`BPMN`, `SOP`, `API`, `XML`).
-- `hashtags` must contain 5 to 8 tags.
+Script quality & length rules:
+- TARGET DURATION: **40 to 45 seconds** spoken (do NOT write a short 25-30s script!).
+- Total length: **11 to 14 lines** and **105 to 122 spoken words** total (at speed 1.03 with natural pauses, this lands right around 40-45 seconds).
+- Write conversationally like talking to a smart colleague — flowing sentences with connectors ("Wait,", "so", "which means", "and here's why that matters").
+- Each line is a visual CUT (2.0 to 3.8 seconds). Split long sentences across 2 lines at commas or natural pauses.
+- Shape: punchy hook question or bold claim -> concrete real-world example or mechanism -> common mistake/myth or nuance -> why it matters (for Signavio/BPM/AI/modeling teams) -> crisp final line that loops back to the hook.
+- Every caption chunk in `caps` MUST have 1-3 words and at most/exactly one `*` marker on the emphasized word. Use normal readable acronyms in `caps` (`BPM`, `BPMN`, `SAP`, `Signavio`, `SOP`, `API`, `XML`, `AI`).
+- `hashtags` must contain 5 to 8 relevant tags.
 """
     raw = call_gemini(prompt, json_mode=True, temperature=0.8)
     plan = parse_json_response(raw)
 
+    plan["pillar"] = pillar if pillar in PILLAR_MAP else "bpm"
     if plan.get("style") not in allowed_styles:
         plan["style"] = allowed_styles[0]
     script = plan.get("script") or {}
-    if not script.get("lines") or len(script["lines"]) < 4:
+    if not script.get("lines") or len(script["lines"]) < 6:
         raise RuntimeError(f"Generated script has too few lines: {json.dumps(script)[:600]}")
-    # Enforce safe voice/music defaults recognized by the skill's built-in mix.py
-    script.setdefault("voice", "am_michael")
-    script.setdefault("speed", 1.06)
-    script.setdefault("lead", 0.35)
-    script.setdefault("outro", 0.85)
-    script.setdefault("gap", 0.26)
+    # Enforce safe voice/pacing/music defaults targeting 40-45s
+    script["voice"] = script.get("voice") or "am_michael"
+    script["speed"] = 1.03
+    script["lead"] = 0.35
+    script["outro"] = 0.85
+    script["gap"] = 0.28
     script["music"] = "bed"
     plan["script"] = script
     plan["slug"] = slugify(plan.get("slug") or plan.get("title") or "bpm-short")
@@ -344,7 +493,7 @@ Strict technical rules:
 3. Only call functions that genuinely exist in `./core/lib.js`, `./core/timing.js`, `./core/kit.js`, or functions you define inside `src/shots.js`. Do NOT invent missing `K.*` helpers!
 4. Guard all `seg(...)`, `Math.sqrt(...)`, `arc(...)` radii (always >= 1), and time math so NO frame throws or produces NaN at ANY timestamp from `t = 0` to `T.dur`.
 5. Only use sound cue names documented in STYLE.md.
-6. Visually represent BPM / BPMN / AI workflow concepts clearly and cleanly in this style's palette (flow boxes, gateways, lanes, checklists, documents, arrows, icons, character reactions), and keep the caption zone (y 1250–1550) clear of critical labels.
+6. Visually represent BPM, AI agents, SAP Signavio, process modeling (BPMN 2.0 flows, gateways, pools/lanes, dashboards), or BPM news headlines clearly and cleanly in this style's palette, and keep the caption zone (y 1250–1550) clear of critical labels.
 7. Output ONLY valid ES module JavaScript.
 """
     raw = call_gemini(prompt, json_mode=False, temperature=0.35 if error_log else 0.55)
@@ -368,15 +517,21 @@ def main() -> None:
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
     forced_topic = os.environ.get("INPUT_TOPIC", "").strip()
     forced_style = os.environ.get("INPUT_STYLE", "auto").strip() or "auto"
+    forced_pillar = os.environ.get("INPUT_PILLAR", "auto").strip() or "auto"
     allow_3d = os.environ.get("ALLOW_3D", "false").lower() == "true"
 
     history = load_history()
     log(f"Loaded {len(history)} previous topic(s) from history.")
 
-    plan = plan_topic_and_script(history, forced_topic, forced_style, allow_3d)
+    plan = plan_topic_and_script(history, forced_topic, forced_style, allow_3d, forced_pillar)
     style = plan["style"]
+    pillar = plan.get("pillar", "bpm")
     slug = f"{today}-{plan['slug']}"
-    log(f"Selected topic: {plan['topic']} | style: {style} | slug: {slug}")
+    word_count = sum(len(ln.get("text", "").split()) for ln in plan["script"]["lines"])
+    log(
+        f"Selected pillar: {pillar} | topic: {plan['topic']} | style: {style} "
+        f"| lines: {len(plan['script']['lines'])} | words: {word_count} | slug: {slug}"
+    )
 
     # Create project directory from the style's working example
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
@@ -398,6 +553,9 @@ def main() -> None:
     py = str(SCRIPTS / "py")
     run(["bash", py, str(SCRIPTS / "voice.py"), str(proj)])
     run(["bash", py, str(SCRIPTS / "words.py"), str(proj)])
+
+    voiced_dur = float(json.loads((proj / "data" / "lines.json").read_text(encoding="utf-8")).get("duration") or 0.0)
+    log(f"Spoken duration after voice.py: {voiced_dur:.2f} s (target {TARGET_DURATION_RANGE[0]}-{TARGET_DURATION_RANGE[1]} s)")
 
     # Configure CPU software WebGL automatically for 3D styles
     cap_env = os.environ.copy()
@@ -454,6 +612,7 @@ def main() -> None:
     meta = {
         "date": today,
         "slug": slug,
+        "pillar": pillar,
         "topic": plan.get("topic"),
         "style": style,
         "why_style": plan.get("why_style", ""),
@@ -470,6 +629,7 @@ def main() -> None:
     post_copy = f"""# {meta['title']}
 
 - **Date (IST):** {today}
+- **Pillar:** `{pillar}`
 - **Style:** `{style}` ({meta['why_style']})
 - **Topic:** {meta['topic']}
 - **Duration:** {duration} s
@@ -488,14 +648,16 @@ def main() -> None:
     post_copy_path = proj / "POST_COPY.md"
     post_copy_path.write_text(post_copy, encoding="utf-8")
 
-    # Record in history so future daily runs avoid repeating this topic
+    # Record in history so future daily runs rotate pillars and avoid repeating topics
     history.append(
         {
             "date": today,
             "slug": slug,
+            "pillar": pillar,
             "title": meta["title"],
             "topic": meta["topic"],
             "style": style,
+            "duration_sec": duration,
         }
     )
     save_history(history)

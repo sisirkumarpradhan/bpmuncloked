@@ -120,14 +120,13 @@ def find_or_create_folder(token: str, name: str, parent_id: str | None = None) -
     return created["id"]
 
 
-def upload_file_resumable(token: str, path: Path, parent_id: str) -> dict:
-    mime_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    if path.suffix.lower() == ".md":
-        mime_type = "text/markdown"
+def upload_file_resumable(token: str, path: Path, parent_id: str, remote_name: str | None = None) -> dict:
+    upload_name = remote_name or path.name
+    mime_type = mimetypes.guess_type(upload_name)[0] or "application/octet-stream"
     size = path.stat().st_size
 
     init_url = f"{UPLOAD_URL}?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink"
-    meta = json.dumps({"name": path.name, "parents": [parent_id]}).encode("utf-8")
+    meta = json.dumps({"name": upload_name, "parents": [parent_id]}).encode("utf-8")
     init_req = urllib.request.Request(
         init_url,
         data=meta,
@@ -167,19 +166,19 @@ def upload_file_resumable(token: str, path: Path, parent_id: str) -> dict:
         raise RuntimeError(f"Drive upload PUT failed for {path.name} (HTTP {exc.code}): {detail}") from exc
 
 
-def collect_files(proj: Path) -> list[Path]:
-    files: list[Path] = []
+def collect_files(proj: Path, base_name: str) -> list[tuple[Path, str]]:
+    """Return ONLY the rendered MP4 video and its thumbnail image, renamed cleanly side-by-side."""
+    items: list[tuple[Path, str]] = []
     renders = proj / "renders"
     if renders.exists():
-        files.extend(sorted(renders.glob("*.mp4")))
+        mp4s = sorted(renders.glob("*.mp4"))
+        for idx, mp4 in enumerate(mp4s):
+            suffix = "" if idx == 0 else f"-{idx + 1}"
+            items.append((mp4, f"{base_name}{suffix}.mp4"))
         cover = renders / "cover.jpg"
         if cover.exists():
-            files.append(cover)
-    for rel in ("review/all.jpg", "POST_COPY.md", "meta.json", "script.json"):
-        p = proj / rel
-        if p.exists():
-            files.append(p)
-    return files
+            items.append((cover, f"{base_name}-thumbnail.jpg"))
+    return items
 
 
 def main() -> None:
@@ -206,18 +205,24 @@ def main() -> None:
         return
 
     proj = Path(sys.argv[1]).resolve()
-    subfolder = sys.argv[2].strip() if len(sys.argv) >= 3 and sys.argv[2].strip() else proj.name
+    base_name = sys.argv[2].strip() if len(sys.argv) >= 3 and sys.argv[2].strip() else proj.name
 
-    files = collect_files(proj)
+    files = collect_files(proj, base_name)
     if not files:
-        raise RuntimeError(f"No output files found to upload under {proj}")
+        raise RuntimeError(f"No video or thumbnail files found to upload under {proj}")
 
     token = get_access_token(client_id, client_secret, refresh_token)
-    parent_id = None
+    folder_id = None
+    folder_label = app_folder_name
     if root_folder_id:
         try:
-            folder_id = find_or_create_folder(token, subfolder, root_folder_id)
-            parent_id = root_folder_id
+            # Verify the configured folder is visible under drive.file by listing its metadata
+            info = api_json(
+                f"{FILES_URL}/{root_folder_id}?supportsAllDrives=true&fields=id,name",
+                token,
+            )
+            folder_id = info["id"]
+            folder_label = info.get("name") or app_folder_name
         except RuntimeError as exc:
             if "HTTP 404" not in str(exc) and "HTTP 403" not in str(exc):
                 raise
@@ -226,23 +231,22 @@ def main() -> None:
                 f"(manually created folders are hidden from drive.file). "
                 f"Using/creating app-owned folder '{app_folder_name}' in My Drive instead."
             )
-    if parent_id is None:
-        base_id = find_or_create_folder(token, app_folder_name, None)
-        folder_id = find_or_create_folder(token, subfolder, base_id)
+    if folder_id is None:
+        folder_id = find_or_create_folder(token, app_folder_name, None)
     folder_url = f"https://drive.google.com/drive/folders/{folder_id}"
-    log(f"Uploading {len(files)} file(s) to Google Drive folder '{subfolder}' ({folder_url})")
+    log(f"Uploading {len(files)} file(s) directly to Google Drive folder '{folder_label}' ({folder_url})")
 
     uploaded: list[dict] = []
-    for path in files:
+    for path, remote_name in files:
         size_mb = path.stat().st_size / (1024 * 1024)
-        log(f"  -> {path.name} ({size_mb:.2f} MB)")
-        info = upload_file_resumable(token, path, folder_id)
+        log(f"  -> {remote_name} ({size_mb:.2f} MB)")
+        info = upload_file_resumable(token, path, folder_id, remote_name=remote_name)
         uploaded.append(info)
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as f:
-            f.write(f"\n---\n\n## Google Drive Upload\n\nSaved to folder: [{subfolder}]({folder_url})\n\n")
+            f.write(f"\n---\n\n## Google Drive Upload\n\nSaved to folder: [{folder_label}]({folder_url})\n\n")
             for item in uploaded:
                 link = item.get("webViewLink")
                 name = item.get("name", "file")

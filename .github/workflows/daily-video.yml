@@ -7,10 +7,22 @@ on:
   workflow_dispatch:
     inputs:
       topic:
-        description: 'Optional custom BPM / BPMN / AI workflow topic (leave blank to auto-pick)'
+        description: 'Optional custom topic (leave blank to auto-rotate pillars & topics)'
         required: false
         type: string
         default: ''
+      pillar:
+        description: 'Content pillar (auto rotates BPM, AI, SAP Signavio, Process modeling, Latest BPM news)'
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - bpm
+          - ai
+          - signavio
+          - process_modeling
+          - bpm_news
       style:
         description: 'Video style (auto picks the best fast 2D style for the topic)'
         required: false
@@ -98,26 +110,13 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
           INPUT_TOPIC: ${{ github.event.inputs.topic || '' }}
+          INPUT_PILLAR: ${{ github.event.inputs.pillar || 'auto' }}
           INPUT_STYLE: ${{ github.event.inputs.style || 'auto' }}
           ALLOW_3D: ${{ github.event.inputs.allow_3d || 'false' }}
         run: |
           python3 automation/generate_video.py
 
-      - name: Upload video artifact bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: faceless-short-${{ steps.gen.outputs.date }}-${{ steps.gen.outputs.slug }}
-          retention-days: 30
-          if-no-files-found: error
-          path: |
-            ${{ steps.gen.outputs.project_dir }}/renders/*.mp4
-            ${{ steps.gen.outputs.project_dir }}/renders/cover.jpg
-            ${{ steps.gen.outputs.project_dir }}/review/all.jpg
-            ${{ steps.gen.outputs.project_dir }}/meta.json
-            ${{ steps.gen.outputs.project_dir }}/POST_COPY.md
-            ${{ steps.gen.outputs.project_dir }}/script.json
-
-      - name: Upload video bundle to Google Drive (optional)
+      - name: Upload video and thumbnail to Google Drive
         env:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}

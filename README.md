@@ -1,48 +1,88 @@
-Automated pipeline for creating faceless YouTube Shorts  YouTube channel.
+# BPM Unlocked — Daily Faceless Shorts Automation
 
-## Repository Structure
+Automated cloud pipeline that generates one original **40–45 second** vertical short (`9:16`, 1080×1920) every day at **2:00 PM IST (`08:30 UTC`)** using GitHub Actions, renders it entirely in code (no stock footage or video APIs), and saves the **MP4 video and thumbnail** directly to Google Drive.
 
-| Path | Description |
-| :--- | :--- |
-| `.github/workflows/` | GitHub Actions workflows for the daily 2:00 PM IST automation and optional Google Drive auto-upload via OAuth2. |
-| `automation/` | Daily run logs and video tracking records updated by `github-actions[bot]` (for example, `aris-ai-features`). |
-| `bpmn-ai-short/` | Project directory for BPMN and AI-focused Shorts assets. |
-| `faceless-shorts-skill/faceless-shorts/` | Faceless Shorts skill files used in the Shorts generation workflow. |
-| `parcel-post-bank/` | Project directory included as part of the daily Faceless Shorts automation setup. |
-| `.gitignore` | Git ignore rules for local and generated files. |
-| `README.md` | Project documentation. |
+Watch published Shorts on YouTube: **[youtube.com/@BPMUnlocked](https://www.youtube.com/@BPMUnlocked)**.
 
-## How the Automation Works
+## Content Pillars (Auto-Rotated Daily)
 
-1. **Scheduled trigger:** GitHub Actions initiates the Shorts generation workflow daily at **2:00 PM IST**.
-2. **Research, scripting & rendering:** Uses the included Faceless Shorts skill and project assets to produce short-form BPMN explainer content.
-3. **Run recording:** Commits the generated video entry back into `automation/` under `github-actions[bot]` with `[skip ci]` in the commit message so recording commits do not re-trigger push-based workflows.
-4. **Optional Drive sync:** Uploads generated output to Google Drive via OAuth2 when configured in the workflow.
+Every daily run rotates across 5 pillars so the channel stays varied and avoids repeating topics logged in `automation/history.json`:
 
-## Content Focus
+1. **BPM** — Business Process Management, governance, KPIs, bottlenecks, process mining, and automation ROI.
+2. **AI** — Agentic workflows, AI copilots, GenAI in enterprise processes, and human-in-the-loop approvals.
+3. **SAP Signavio** — Process Manager, Process Intelligence, Process Insights, Governance, Value Accelerators, and Joule/AI features.
+4. **Process Modeling** — BPMN 2.0 best practices, gateways, pools & lanes, boundary events, subprocesses, DMN, and common mistakes.
+5. **Latest News on BPM** — Recent announcements, product releases, and process-mining / AI workflow news grounded in live Google News RSS headlines.
 
-Videos produced through this repository focus on practical, short-form explainers covering:
+## How it works
 
-* **BPMN 2.0 fundamentals & modeling** — Gateways, escalation flows, and everyday business process patterns.
-* **AI-assisted BPM** — Applying AI to process modeling, documentation, and automation.
-* **Process intelligence & tooling** — Feature breakdowns and updates across platforms such as ARIS (including ARIS AI features) and SAP Signavio.
+1. **Schedule (`08:30 UTC` / `14:00 IST` daily):** Runs in GitHub Actions even when your PC is off (also supports manual **Run workflow** triggers with optional `topic`, `pillar`, `style`, and `allow_3d` overrides).
+2. **Topic, news & script generation:** Picks the next pillar and fresh topic (fetching real recent headlines for `bpm_news` / `signavio`), auto-selects the best matching style, and generates a **40–45 s** `script.json` (11–14 lines, ~105–122 words) + post metadata via the Gemini API (`gemini-3.5-flash-lite` with automatic retry backoff and model fallbacks).
+3. **Voice & word timings:** Synthesizes narration on the runner with **Kokoro-82M** (`kokoro-onnx`) and aligns word-level timestamps with **faster-whisper** (`small.en`).
+4. **Animation & render:** Generates `src/shots.js` aligned to real word timings, validates with `node tools/capture.mjs check` (auto-repairing up to 3 times on errors), mixes procedural audio/SFX (`mix.py`), captures frames in headless Chrome, and encodes with `ffmpeg`.
+5. **Delivery:** Uploads only the finished **`.mp4` video** and **`-thumbnail.jpg`** side-by-side directly into **`My Drive / BPM Unlocked Shorts/`** (no `.zip`, no extra subfolder), writes the title, caption, hashtags, script, and Drive links to the GitHub Actions **Summary**, and commits the updated `automation/history.json` (`[skip ci]`).
 
-## Getting Started
+## Repository structure
 
-1. **Clone the repository**
-   ```bash
-   git clone [https://github.com/sisirkumarpradhan/bpmuncloked.git](https://github.com/sisirkumarpradhan/bpmuncloked.git)
-   cd bpmuncloked
-   ```
-2. **Review the workflow configuration**
-   Check the workflow files inside `.github/workflows/` for the required runtime dependencies, schedule settings, and expected secret variable names.
-3. **Configure secrets (for optional Google Drive auto-upload)**
-   In GitHub, navigate to **Settings → Security and quality → Secrets and variables → Actions** and add the OAuth2 credentials referenced by the workflow. Never commit raw client secrets, tokens, or credential files to the repository.
-4. **Monitor runs**
-   Open the **Actions** tab to inspect scheduled executions, manual runs, and upload logs.
+```text
+.
+├── .github/workflows/
+│   └── daily-video.yml          # Daily 2 PM IST schedule + manual Run workflow
+├── automation/
+│   ├── generate_video.py        # Pillar rotation, news RSS, Gemini generator, render runner
+│   ├── upload_gdrive.py         # Pure-stdlib Google Drive OAuth2 uploader (video + thumbnail)
+│   ├── get_gdrive_token.py      # One-time local helper to generate GDRIVE_REFRESH_TOKEN
+│   ├── history.json             # Log of generated topics & pillars to avoid duplicates
+│   └── README.md                # Detailed setup guide (GitHub, Gemini, Google Drive)
+├── faceless-shorts-skill/       # Code-rendered video engine, scripts & 6 styles
+├── bpmn-ai-short/               # Sample BPMN 2.0 explainer project (source files)
+├── parcel-post-bank/            # Sample Tall Tale 3D project (source files)
+└── .gitignore                   # Excludes out/, rendered media, caches, and archives
+```
+
+## Available video styles
+
+| Style | Mode | Best for |
+| --- | --- | --- |
+| `inside-out` *(auto default)* | 2D | How workflows, AI agents, SAP Signavio, or BPMN engines work inside |
+| `stick-story` *(auto default)* | 2D | Playbooks, checklists, and "what would you do if…" steps |
+| `paper-atlas` *(auto default)* | 2D | History and evolution of BPM, standards, and processes |
+| `deep-dive` | 3D | Science/engineering-style 3D deep dives *(CPU software GL; slower)* |
+| `night-file` | 3D | Outage mysteries and post-mortems *(CPU software GL; slower)* |
+| `tall-tale` | 3D | Clever automation stories and loopholes *(CPU software GL; slower)* |
+
+Auto mode defaults to the fast **2D styles** on CPU-only `ubuntu-latest` runners. Select a 3D style manually or enable `allow_3d` in **Run workflow** when you want 3D renders.
+
+## Required GitHub Secrets
+
+Configure under **Settings → Secrets and variables → Actions → New repository secret**:
+
+| Secret | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY` | Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) |
+| `GDRIVE_CLIENT_ID` | Google Cloud Desktop OAuth Client ID |
+| `GDRIVE_CLIENT_SECRET` | Google Cloud Desktop OAuth Client Secret |
+| `GDRIVE_REFRESH_TOKEN` | OAuth2 refresh token (`drive.file` scope) from `python automation/get_gdrive_token.py` |
+| `GDRIVE_FOLDER_ID` | *(Optional)* Drive folder ID; falls back to auto-created `BPM Unlocked Shorts` under `drive.file` |
+
+### Optional repository variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Override the primary Gemini model |
+| `GEMINI_FALLBACK_MODELS` | `gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3-flash` | Comma-separated fallback models for `404`/`429`/`503` spikes |
+
+## Running manually
+
+1. Open **Actions → Daily Faceless Short (2 PM IST) → Run workflow**.
+2. Optionally enter a custom `topic`, pick a `pillar`, choose a `style`, or enable `allow_3d`.
+3. Once complete, open the **Summary** tab for the title, caption, hashtags, narration script, and direct links to the uploaded `.mp4` and `-thumbnail.jpg` in Google Drive.
+
+## Notes
+
+- **OAuth token lifetime:** If your Google Auth platform app stays in *Testing* mode, `GDRIVE_REFRESH_TOKEN` expires every **7 days** (re-run `python automation/get_gdrive_token.py` and update the secret). Publishing the app removes the 7-day expiry permanently; see [`automation/README.md`](automation/README.md) for setup details.
+- **No media committed to Git:** Generated MP4s, WAVs, and review frames are excluded via `.gitignore`. Only `automation/history.json` is committed back by the workflow.
 
 ## Author
 
 Maintained by **Sisir Kumar Pradhan** ([@sisirkumarpradhan](https://github.com/sisirkumarpradhan)).
-
-Watch the published Shorts on YouTube: **[youtube.com/@BPMUnlocked](https://www.youtube.com/@BPMUnlocked)**.
