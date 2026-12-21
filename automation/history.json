@@ -5,5 +5,12 @@
     "title": "AI BPMN 2.0 Generator Explainer",
     "topic": "Turning a messy business process or SOP into a clean BPMN 2.0 diagram and XML using AI",
     "style": "custom-blueprint"
+  },
+  {
+    "date": "2026-12-21",
+    "slug": "2026-12-21-ai-agent-exclusive-gateway",
+    "title": "When AI Controls Your BPMN Gateway",
+    "topic": "The anatomy of an exclusive gateway in BPMN 2.0 when an AI agent makes a routing decision",
+    "style": "inside-out"
   }
 ]
