@@ -1,10 +1,4 @@
-# BPM Unlocked — BPMN Shorts Automation
-
-Automated pipeline for creating faceless YouTube Shorts on Business Process Management and BPMN for the **[BPM Unlocked](https://www.youtube.com/@BPMUnlocked)** YouTube channel.
-
-## Overview
-
-This repository houses the workflows, automation records, and project assets used to run a daily **2:00 PM IST** Faceless Shorts pipeline via GitHub Actions. The pipeline supports end-to-end production for BPM explainers—from topic research and script generation to video rendering and optional Google Drive syncing for publishing.
+Automated pipeline for creating faceless YouTube Shorts  YouTube channel.
 
 ## Repository Structure
 
