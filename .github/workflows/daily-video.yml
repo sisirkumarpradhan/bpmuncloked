@@ -96,7 +96,7 @@ jobs:
         id: gen
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
           INPUT_TOPIC: ${{ github.event.inputs.topic || '' }}
           INPUT_STYLE: ${{ github.event.inputs.style || 'auto' }}
           ALLOW_3D: ${{ github.event.inputs.allow_3d || 'false' }}

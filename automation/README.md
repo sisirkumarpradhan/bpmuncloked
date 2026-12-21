@@ -34,7 +34,7 @@ git push -u origin main
 3. Name: `GEMINI_API_KEY`
 4. Value: paste your Gemini API key.
 
-*(Optional)* To change the Gemini model later, add a repository **Variable** named `GEMINI_MODEL` (default is `gemini-2.5-flash`).
+*(Optional)* To change the Gemini model later, add a repository **Variable** named `GEMINI_MODEL` (default is `gemini-3.5-flash-lite`).
 
 ### 4. Test it once manually
 1. Open the **Actions** tab in your GitHub repo.
