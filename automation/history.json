@@ -26,5 +26,12 @@
     "title": "What's *Really* Inside Signavio AI?",
     "topic": "Signavio AI features",
     "style": "inside-out"
+  },
+  {
+    "date": "2026-12-22",
+    "slug": "2026-12-22-multi-instance-ai-subprocess-anatomy",
+    "title": "What's *Actually* Inside a BPMN Multi-Instance AI Swarm?",
+    "topic": "The exact anatomy of a Multi-Instance Parallel Sub-Process in BPMN 2.0 when executed by an autonomous AI agent swarm",
+    "style": "inside-out"
   }
 ]
