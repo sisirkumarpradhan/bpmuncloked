@@ -42,5 +42,14 @@
     "topic": "The Hidden Cost of Process Silos in End-to-End Orchestration",
     "style": "stick-story",
     "duration_sec": 48.29
+  },
+  {
+    "date": "2026-12-23",
+    "slug": "2026-12-23-rag-powered-approvals-bpmn",
+    "pillar": "ai",
+    "title": "When RAG Decides Your BPMN Approval Task",
+    "topic": "The exact anatomy of RAG-powered approvals in BPMN 2.0 user tasks, where an AI retrieval engine evaluates unstructured policy documents before handing off to a human reviewer.",
+    "style": "blueprint-bpm",
+    "duration_sec": 46.09
   }
 ]
