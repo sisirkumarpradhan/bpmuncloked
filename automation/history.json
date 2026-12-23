@@ -33,5 +33,14 @@
     "title": "What's *Actually* Inside a BPMN Multi-Instance AI Swarm?",
     "topic": "The exact anatomy of a Multi-Instance Parallel Sub-Process in BPMN 2.0 when executed by an autonomous AI agent swarm",
     "style": "inside-out"
+  },
+  {
+    "date": "2026-12-23",
+    "slug": "2026-12-23-hidden-cost-process-silos",
+    "pillar": "bpm",
+    "title": "Why Your End-to-End Process Is Actually Broken",
+    "topic": "The Hidden Cost of Process Silos in End-to-End Orchestration",
+    "style": "stick-story",
+    "duration_sec": 48.29
   }
 ]
