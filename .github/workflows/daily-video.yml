@@ -41,6 +41,16 @@ on:
         required: false
         type: boolean
         default: false
+      youtube_privacy:
+        description: 'YouTube upload visibility (skip to disable YouTube upload for this run)'
+        required: false
+        type: choice
+        default: public
+        options:
+          - public
+          - unlisted
+          - private
+          - skip
 
 permissions:
   contents: write
@@ -124,6 +134,16 @@ jobs:
           GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
         run: |
           python3 automation/upload_gdrive.py "${{ steps.gen.outputs.project_dir }}" "${{ steps.gen.outputs.date }}_${{ steps.gen.outputs.slug }}"
+
+      - name: Upload Short to YouTube (optional)
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID || secrets.GDRIVE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET || secrets.GDRIVE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY: ${{ github.event.inputs.youtube_privacy || vars.YOUTUBE_PRIVACY || 'public' }}
+          YOUTUBE_CATEGORY_ID: ${{ vars.YOUTUBE_CATEGORY_ID || '27' }}
+        run: |
+          python3 automation/upload_youtube.py "${{ steps.gen.outputs.project_dir }}"
 
       - name: Commit updated topic history
         run: |

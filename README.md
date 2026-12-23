@@ -20,7 +20,7 @@ Every daily run rotates across 5 pillars so the channel stays varied and avoids 
 2. **Topic, news & script generation:** Picks the next pillar and fresh topic (fetching real recent headlines for `bpm_news` / `signavio`), auto-selects the best matching style, and generates a **40–45 s** `script.json` (11–14 lines, ~105–122 words) + post metadata via the Gemini API (`gemini-3.5-flash-lite` with automatic retry backoff and model fallbacks).
 3. **Voice & word timings:** Synthesizes narration on the runner with **Kokoro-82M** (`kokoro-onnx`) and aligns word-level timestamps with **faster-whisper** (`small.en`).
 4. **Animation & render:** Generates `src/shots.js` aligned to real word timings, validates with `node tools/capture.mjs check` (auto-repairing up to 3 times on errors), mixes procedural audio/SFX (`mix.py`), captures frames in headless Chrome, and encodes with `ffmpeg`.
-5. **Delivery:** Uploads only the finished **`.mp4` video** and **`-thumbnail.jpg`** side-by-side directly into **`My Drive / BPM Unlocked Shorts/`** (no `.zip`, no extra subfolder), writes the title, caption, hashtags, script, and Drive links to the GitHub Actions **Summary**, and commits the updated `automation/history.json` (`[skip ci]`).
+5. **Delivery:** Uploads only the finished **`.mp4` video** and **`-thumbnail.jpg`** side-by-side directly into **`My Drive / BPM Unlocked Shorts/`**, optionally auto-publishes the Short directly to **YouTube** (`@BPMUnlocked`) via YouTube Data API v3 (`public` by default when `YOUTUBE_REFRESH_TOKEN` is set), writes the title/caption/hashtags/script plus Drive/YouTube links to the GitHub Actions **Summary**, and commits the updated `automation/history.json` (`[skip ci]`).
 
 ## Repository structure
 
@@ -32,6 +32,8 @@ Every daily run rotates across 5 pillars so the channel stays varied and avoids 
 │   ├── generate_video.py        # Pillar rotation, news RSS, Gemini generator, render runner
 │   ├── upload_gdrive.py         # Pure-stdlib Google Drive OAuth2 uploader (video + thumbnail)
 │   ├── get_gdrive_token.py      # One-time local helper to generate GDRIVE_REFRESH_TOKEN
+│   ├── upload_youtube.py        # Pure-stdlib YouTube Data API v3 uploader (free, direct)
+│   ├── get_youtube_token.py     # One-time local helper to generate YOUTUBE_REFRESH_TOKEN
 │   ├── history.json             # Log of generated topics & pillars to avoid duplicates
 │   └── README.md                # Detailed setup guide (GitHub, Gemini, Google Drive)
 ├── faceless-shorts-skill/       # Code-rendered video engine, scripts & 6 styles
@@ -64,6 +66,7 @@ Configure under **Settings → Secrets and variables → Actions → New reposit
 | `GDRIVE_CLIENT_SECRET` | Google Cloud Desktop OAuth Client Secret |
 | `GDRIVE_REFRESH_TOKEN` | OAuth2 refresh token (`drive.file` scope) from `python automation/get_gdrive_token.py` |
 | `GDRIVE_FOLDER_ID` | *(Optional)* Drive folder ID; falls back to auto-created `BPM Unlocked Shorts` under `drive.file` |
+| `YOUTUBE_REFRESH_TOKEN` | *(Optional)* Enables free auto-posting to YouTube; generated via `python automation/get_youtube_token.py` (reuses `GDRIVE_CLIENT_ID` & `GDRIVE_CLIENT_SECRET`) |
 
 ### Optional repository variables
 
@@ -71,6 +74,8 @@ Configure under **Settings → Secrets and variables → Actions → New reposit
 | --- | --- | --- |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Override the primary Gemini model |
 | `GEMINI_FALLBACK_MODELS` | `gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3-flash` | Comma-separated fallback models for `404`/`429`/`503` spikes |
+| `YOUTUBE_PRIVACY` | `public` | Default YouTube upload visibility (`public`, `unlisted`, `private`, or `skip`) |
+| `YOUTUBE_CATEGORY_ID` | `27` | YouTube category ID (`27` = Education) |
 
 ## Running manually
 

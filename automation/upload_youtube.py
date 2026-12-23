@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Upload a generated Faceless Short MP4 directly to YouTube via Data API v3 (pure Python stdlib).
+
+Reuses the same Google Cloud Desktop OAuth client as Google Drive (falls back to
+GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET when YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET
+are not explicitly set).
+
+Required environment variable (GitHub Secret):
+  YOUTUBE_REFRESH_TOKEN    (from `python automation/get_youtube_token.py`)
+
+Optional environment variables:
+  YOUTUBE_CLIENT_ID        (defaults to GDRIVE_CLIENT_ID)
+  YOUTUBE_CLIENT_SECRET    (defaults to GDRIVE_CLIENT_SECRET)
+  YOUTUBE_PRIVACY          ("public" | "unlisted" | "private" | "skip", default: "public")
+  YOUTUBE_CATEGORY_ID      (default: "27" = Education)
+
+CLI args:
+  python3 automation/upload_youtube.py <project_dir>
+"""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+VIDEO_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
+THUMB_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
+
+
+def log(msg: str) -> None:
+    print(f"[youtube] {msg}", flush=True)
+
+
+def get_access_token(client_id: str, client_secret: str, refresh_token: str) -> str:
+    data = urllib.parse.urlencode(
+        {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "refresh_token": refresh_token,
+            "grant_type": "refresh_token",
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(TOKEN_URL, data=data, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Failed to refresh YouTube OAuth token (HTTP {exc.code}): {detail}") from exc
+    token = body.get("access_token")
+    if not token:
+        raise RuntimeError(f"No access_token in YouTube OAuth response: {body}")
+    return token
+
+
+def clean_tags(raw_tags: list[str], max_total_chars: int = 450) -> list[str]:
+    tags: list[str] = []
+    seen: set[str] = set()
+    used = 0
+    for item in raw_tags:
+        tag = re.sub(r"^#+", "", str(item).strip())
+        tag = re.sub(r"[<>]", "", tag).strip()
+        if not tag or tag.lower() in seen:
+            continue
+        if len(tag) > 80:
+            continue
+        if used + len(tag) + 1 > max_total_chars:
+            break
+        seen.add(tag.lower())
+        tags.append(tag)
+        used += len(tag) + 1
+    return tags
+
+
+def build_metadata(meta: dict, privacy: str, category_id: str) -> dict:
+    raw_title = (meta.get("title") or meta.get("slug") or "BPM Unlocked Short").replace("*", "").strip()
+    title = raw_title[:100].strip()
+
+    caption = (meta.get("caption") or "").strip()
+    hashtags_list = meta.get("hashtags") or ["#BPM", "#BPMN", "#AIAutomation", "#Shorts"]
+    hashtags_str = " ".join(t if str(t).startswith("#") else f"#{t}" for t in hashtags_list)
+
+    desc_parts = [p for p in (caption, hashtags_str) if p]
+    description = "\n\n".join(desc_parts)
+    if "#shorts" not in description.lower():
+        description = (description + "\n\n#shorts").strip()
+    description = description[:4900]
+
+    tags = clean_tags(list(hashtags_list) + ["BPM", "BPMN", "SAP Signavio", "shorts"])
+
+    return {
+        "snippet": {
+            "title": title,
+            "description": description,
+            "tags": tags,
+            "categoryId": category_id,
+            "defaultLanguage": "en",
+            "defaultAudioLanguage": "en",
+        },
+        "status": {
+            "privacyStatus": privacy,
+            "selfDeclaredMadeForKids": False,
+            "embeddable": True,
+            "license": "youtube",
+        },
+    }
+
+
+def upload_video_resumable(token: str, video_path: Path, body: dict) -> dict:
+    size = video_path.stat().st_size
+    payload = json.dumps(body).encode("utf-8")
+
+    init_req = urllib.request.Request(
+        VIDEO_UPLOAD_URL,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Type": "video/mp4",
+            "X-Upload-Content-Length": str(size),
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(init_req, timeout=60) as resp:
+            session_url = resp.headers.get("Location")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"YouTube upload init failed (HTTP {exc.code}): {detail}") from exc
+
+    if not session_url:
+        raise RuntimeError("YouTube did not return a resumable upload Location header.")
+
+    content = video_path.read_bytes()
+    put_req = urllib.request.Request(
+        session_url,
+        data=content,
+        headers={
+            "Content-Type": "video/mp4",
+            "Content-Length": str(size),
+        },
+        method="PUT",
+    )
+    try:
+        with urllib.request.urlopen(put_req, timeout=600) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"YouTube upload PUT failed (HTTP {exc.code}): {detail}") from exc
+
+
+def upload_thumbnail_best_effort(token: str, video_id: str, cover_path: Path) -> bool:
+    if not cover_path.exists():
+        return False
+    mime_type = mimetypes.guess_type(cover_path.name)[0] or "image/jpeg"
+    url = f"{THUMB_UPLOAD_URL}?videoId={urllib.parse.quote(video_id)}&uploadType=media"
+    content = cover_path.read_bytes()
+    req = urllib.request.Request(
+        url,
+        data=content,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": mime_type,
+            "Content-Length": str(len(content)),
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            resp.read()
+        log("Custom thumbnail uploaded.")
+        return True
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        log(f"Warning: could not set custom thumbnail (HTTP {exc.code}): {detail[:300]}")
+        return False
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        raise SystemExit("Usage: upload_youtube.py <project_dir>")
+
+    privacy = os.environ.get("YOUTUBE_PRIVACY", "public").strip().lower() or "public"
+    if privacy == "skip":
+        log("Skipping YouTube upload (YOUTUBE_PRIVACY=skip).")
+        return
+    if privacy not in {"public", "unlisted", "private"}:
+        log(f"Unknown YOUTUBE_PRIVACY='{privacy}', defaulting to 'public'.")
+        privacy = "public"
+
+    client_id = (
+        os.environ.get("YOUTUBE_CLIENT_ID", "").strip()
+        or os.environ.get("GDRIVE_CLIENT_ID", "").strip()
+    )
+    client_secret = (
+        os.environ.get("YOUTUBE_CLIENT_SECRET", "").strip()
+        or os.environ.get("GDRIVE_CLIENT_SECRET", "").strip()
+    )
+    refresh_token = os.environ.get("YOUTUBE_REFRESH_TOKEN", "").strip()
+    category_id = os.environ.get("YOUTUBE_CATEGORY_ID", "27").strip() or "27"
+
+    missing = [
+        name
+        for name, val in (
+            ("YOUTUBE_CLIENT_ID (or GDRIVE_CLIENT_ID)", client_id),
+            ("YOUTUBE_CLIENT_SECRET (or GDRIVE_CLIENT_SECRET)", client_secret),
+            ("YOUTUBE_REFRESH_TOKEN", refresh_token),
+        )
+        if not val
+    ]
+    if missing:
+        log(f"Skipping YouTube upload — missing secret(s): {', '.join(missing)}")
+        return
+
+    proj = Path(sys.argv[1]).resolve()
+    meta_path = proj / "meta.json"
+    if not meta_path.exists():
+        raise RuntimeError(f"meta.json not found in {proj}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+
+    video_rel = meta.get("video_file") or ""
+    video_path = proj / video_rel if video_rel else next(iter(sorted((proj / "renders").glob("*.mp4"))), Path())
+    if not video_path.exists():
+        raise RuntimeError(f"MP4 video file not found under {proj / 'renders'}")
+    cover_path = proj / (meta.get("cover_file") or "renders/cover.jpg")
+
+    body = build_metadata(meta, privacy=privacy, category_id=category_id)
+    log(
+        f"Uploading '{body['snippet']['title']}' ({video_path.stat().st_size / (1024 * 1024):.2f} MB) "
+        f"to YouTube as '{privacy}' (category {category_id})..."
+    )
+
+    token = get_access_token(client_id, client_secret, refresh_token)
+    result = upload_video_resumable(token, video_path, body)
+    video_id = result.get("id")
+    if not video_id:
+        raise RuntimeError(f"YouTube upload returned no video id: {result}")
+
+    actual_privacy = (result.get("status") or {}).get("privacyStatus", privacy)
+    shorts_url = f"https://youtube.com/shorts/{video_id}"
+    watch_url = f"https://www.youtube.com/watch?v={video_id}"
+    log(f"YouTube upload complete! id={video_id} | visibility={actual_privacy} | {shorts_url}")
+
+    thumb_ok = upload_thumbnail_best_effort(token, video_id, cover_path)
+
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as f:
+            f.write(
+                f"\n---\n\n## YouTube Upload\n\n"
+                f"- **Title:** {body['snippet']['title']}\n"
+                f"- **Visibility:** `{actual_privacy}`\n"
+                f"- **Shorts link:** {shorts_url}\n"
+                f"- **Watch link:** {watch_url}\n"
+                f"- **Thumbnail set:** {'Yes' if thumb_ok else 'Skipped / unavailable'}\n"
+            )
+
+
+if __name__ == "__main__":
+    main()
