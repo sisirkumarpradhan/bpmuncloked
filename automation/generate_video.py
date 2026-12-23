@@ -14,6 +14,7 @@ Uses only Python stdlib (no pip dependencies) plus the repo's faceless-shorts sk
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import os
@@ -61,6 +62,23 @@ CONTENT_PILLARS: list[tuple[str, str]] = [
 ]
 PILLAR_MAP = dict(CONTENT_PILLARS)
 TARGET_DURATION_RANGE = (40, 45)
+DURATION_REWRITE_BOUNDS = (38.0, 47.0)
+
+PILLAR_BADGES = {
+    "bpm": "BPM",
+    "ai": "AI WORKFLOWS",
+    "signavio": "SAP SIGNAVIO",
+    "process_modeling": "BPMN 2.0",
+    "bpm_news": "BPM NEWS",
+}
+
+PILLAR_VOICES = {
+    "bpm": "am_michael",
+    "ai": "am_puck",
+    "signavio": "af_heart",
+    "process_modeling": "am_michael",
+    "bpm_news": "bm_george",
+}
 STYLE_GUIDE = {
     "inside-out": "Best for 'what happens inside a workflow / AI agent / BPMN engine' explainers with x-ray cutaways.",
     "stick-story": "Best for 'what would you do if...' survival/playbook steps, incident handling, and process checklists.",
@@ -118,7 +136,13 @@ def _gemini_candidates() -> list[str]:
     return ordered
 
 
-def call_gemini(prompt: str, *, json_mode: bool = False, temperature: float = 0.7) -> str:
+def call_gemini(
+    prompt: str,
+    *,
+    json_mode: bool = False,
+    temperature: float = 0.7,
+    image_path: Path | None = None,
+) -> str:
     if not GEMINI_API_KEY:
         raise RuntimeError(
             "GEMINI_API_KEY is not set. Add it in GitHub: Settings -> Secrets and variables -> Actions -> New repository secret."
@@ -126,8 +150,13 @@ def call_gemini(prompt: str, *, json_mode: bool = False, temperature: float = 0.
     gen_cfg: dict = {"temperature": temperature}
     if json_mode:
         gen_cfg["responseMimeType"] = "application/json"
+    parts_in: list[dict] = [{"text": prompt}]
+    if image_path is not None and image_path.exists():
+        b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+        mime = "image/png" if image_path.suffix.lower() == ".png" else "image/jpeg"
+        parts_in.append({"inline_data": {"mime_type": mime, "data": b64}})
     payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
+        "contents": [{"parts": parts_in}],
         "generationConfig": gen_cfg,
     }
     data = json.dumps(payload).encode("utf-8")
@@ -420,8 +449,10 @@ Script quality & length rules:
     script = plan.get("script") or {}
     if not script.get("lines") or len(script["lines"]) < 6:
         raise RuntimeError(f"Generated script has too few lines: {json.dumps(script)[:600]}")
-    # Enforce safe voice/pacing/music defaults targeting 40-45s
-    script["voice"] = script.get("voice") or "am_michael"
+    # Enforce pillar-matched Kokoro voice & safe pacing/music defaults targeting 40-45s
+    default_voice = PILLAR_VOICES.get(plan["pillar"], "am_michael")
+    forced_voice = os.environ.get("INPUT_VOICE", "").strip()
+    script["voice"] = forced_voice or default_voice
     script["speed"] = 1.03
     script["lead"] = 0.35
     script["outro"] = 0.85
@@ -432,7 +463,118 @@ Script quality & length rules:
     return plan
 
 
-def build_shots_code(style: str, proj: Path, plan: dict, previous_code: str = "", error_log: str = "") -> str:
+def adjust_script_duration(plan: dict, actual_dur: float) -> bool:
+    """Rewrite script once if Kokoro narration landed outside 38-47s."""
+    lo, hi = DURATION_REWRITE_BOUNDS
+    if lo <= actual_dur <= hi:
+        return False
+    script = plan["script"]
+    lines = script.get("lines") or []
+    cur_words = sum(len(ln.get("text", "").split()) for ln in lines)
+    target_sec = 42.5
+    wps = max(1.8, cur_words / max(1.0, actual_dur))
+    target_words = max(85, min(145, round(target_sec * wps)))
+    action = "EXPAND" if actual_dur < lo else "TIGHTEN"
+
+    log(
+        f"Duration {actual_dur:.2f}s outside {lo:.0f}-{hi:.0f}s — asking Gemini to {action} "
+        f"from {cur_words} words toward ~{target_words} words..."
+    )
+    prompt = f"""You are tightening/expanding a short-form narration script so its spoken duration hits 40 to 45 seconds.
+
+Current measured duration: {actual_dur:.1f} seconds ({cur_words} words across {len(lines)} lines) at speed {script.get('speed', 1.03)}.
+Goal: {action} the script to roughly **{target_words} spoken words** across **11 to 14 lines** so it lands cleanly at **40 to 45 seconds**.
+
+Keep the exact same topic ("{plan.get('topic')}"), pillar ("{plan.get('pillar')}"), facts, tone, and sources. Do NOT invent new statistics or unverified facts.
+Keep acronyms spaced out in `text` for Kokoro TTS ('B P M N', 'S A P', 'A P I', 'X M L') and readable in `caps` (`BPMN`, `SAP`, `API`, `XML`).
+Every caption chunk in `caps` must have 1-3 words separated by `|` with one `*highlighted` word.
+
+Current script.json:
+{json.dumps(script, indent=2)}
+
+Return ONLY valid JSON with this exact schema:
+{{
+  "lines": [
+    {{ "text": "...", "caps": "..." }}
+  ]
+}}
+"""
+    raw = call_gemini(prompt, json_mode=True, temperature=0.4)
+    updated = parse_json_response(raw)
+    new_lines = updated.get("lines") or []
+    if len(new_lines) < 6 or not all(isinstance(x, dict) and x.get("text") and x.get("caps") for x in new_lines):
+        log("Warning: duration rewrite returned malformed lines; keeping original script.")
+        return False
+    script["lines"] = new_lines
+    plan["script"] = script
+    new_words = sum(len(ln.get("text", "").split()) for ln in new_lines)
+    log(f"Rewrote script to {len(new_lines)} lines / {new_words} words.")
+    return True
+
+
+def run_vision_qa(sheet_path: Path, plan: dict) -> dict:
+    """Inspect contact sheet review/all.jpg with Gemini Vision before posting publicly."""
+    fallback = {
+        "pass": True,
+        "score": None,
+        "issues": [],
+        "summary": "Vision QA skipped (contact sheet missing or unavailable).",
+    }
+    if not sheet_path.exists():
+        return fallback
+
+    prompt = f"""You are a strict video QA reviewer checking a contact sheet (`review/all.jpg`) of a 1080x1920 YouTube Short titled "{plan.get('title')}" (style: {plan.get('style')}, pillar: {plan.get('pillar')}).
+Each tile is a frame from the video with a small timestamp in the corner.
+
+Inspect carefully for SEVERE defects that would look broken to viewers:
+1. Blank, black, solid-color, or missing scene frames.
+2. Major text overlap / colliding labels / unreadable garbled text.
+3. Graphics or labels heavily colliding with the caption area (lower-middle third).
+4. Completely broken drawings or cut-off main subjects.
+
+Ignore minor stylistic imperfection or the small contact-sheet timestamp label itself.
+
+Return ONLY valid JSON:
+{{
+  "pass": true,
+  "score": 8,
+  "issues": ["list concrete visual bugs to fix, empty if pass is true"],
+  "summary": "one short sentence summarizing visual quality"
+}}
+Set `pass` to `false` ONLY if there is a real viewer-visible defect (score < 6).
+"""
+    try:
+        raw = call_gemini(prompt, json_mode=True, temperature=0.2, image_path=sheet_path)
+        result = parse_json_response(raw)
+        score = result.get("score")
+        issues = [str(i) for i in (result.get("issues") or [])][:6]
+        passed = bool(result.get("pass", True))
+        if isinstance(score, (int, float)) and score < 6:
+            passed = False
+        return {
+            "pass": passed,
+            "score": int(score) if isinstance(score, (int, float)) else None,
+            "issues": issues,
+            "summary": str(result.get("summary") or "").strip()[:300],
+        }
+    except Exception as exc:
+        log(f"Warning: Vision QA call failed ({exc}); keeping default pass=True.")
+        return {
+            "pass": True,
+            "score": None,
+            "issues": [],
+            "summary": f"Vision QA unavailable: {str(exc)[:160]}",
+        }
+
+
+def build_shots_code(
+    style: str,
+    proj: Path,
+    plan: dict,
+    previous_code: str = "",
+    error_log: str = "",
+    visual_critique: str = "",
+) -> str:
     style_dir = SKILL / "styles" / style
     style_md = read_truncated(style_dir / "STYLE.md", 14000)
     example_shots = read_truncated(style_dir / "example" / "src" / "shots.js", 12000)
@@ -442,6 +584,8 @@ def build_shots_code(style: str, proj: Path, plan: dict, previous_code: str = ""
     words_txt = read_truncated(proj / "data" / "words.txt", 6000)
     lines_json = (proj / "data" / "lines.json").read_text(encoding="utf-8")
     script_json = (proj / "script.json").read_text(encoding="utf-8")
+    pillar_badge = PILLAR_BADGES.get(plan.get("pillar", "bpm"), "BPM")
+    is_2d = style in FAST_2D_STYLES
 
     repair_section = ""
     if error_log:
@@ -455,6 +599,28 @@ ERROR OUTPUT:
 PREVIOUS src/shots.js:
 {previous_code}
 """
+    elif visual_critique:
+        repair_section = f"""
+IMPORTANT — VISUAL QA INSPECTED `review/all.jpg` AND FOUND DEFECTS!
+Fix EVERY visual issue below while preserving valid exports, timings, and zero console errors.
+
+VISUAL QA ISSUES:
+{visual_critique}
+
+PREVIOUS src/shots.js:
+{previous_code}
+"""
+
+    branding_rule = (
+        f"""8. Channel branding & hook polish (2D canvas):
+   - Start shot 0 (`S01`) in motion immediately at `t = 0` (NO fade from black/blank!).
+   - Define a tiny helper `drawChannelChrome(showPillar)` and call it at the END of every shot's `draw(lt, d, t)`:
+     - Subtle top-right pill/watermark `@BPMUnlocked` around `(x: W - 56, y: 92)` right-aligned, small clean font (`600 28px Inter, sans-serif`), subtle translucent pill so it stays legible without distracting.
+     - On shot 0 (and optionally briefly on shot 1), show a crisp top-left pillar badge **`{pillar_badge}`** around `(x: 56, y: 92)` styled in the palette.
+     - Keep both safe inside the top margin (`y <= 150`) and NEVER touch the caption zone (`y 1250–1550`) or Shorts bottom/right buttons."""
+        if is_2d
+        else f"8. Keep shot 0 in motion immediately at `t = 0` with no slow fade from black, matching `{pillar_badge}` topic aesthetics."
+    )
 
     prompt = f"""You are writing `src/shots.js` for a Faceless Shorts vertical 1080x1920 video in the `{style}` style.
 Return ONLY raw JavaScript code for `src/shots.js` (no markdown fences, no commentary).
@@ -495,8 +661,9 @@ Strict technical rules:
 5. Only use sound cue names documented in STYLE.md.
 6. Visually represent BPM, AI agents, SAP Signavio, process modeling (BPMN 2.0 flows, gateways, pools/lanes, dashboards), or BPM news headlines clearly and cleanly in this style's palette, and keep the caption zone (y 1250–1550) clear of critical labels.
 7. Output ONLY valid ES module JavaScript.
+{branding_rule}
 """
-    raw = call_gemini(prompt, json_mode=False, temperature=0.35 if error_log else 0.55)
+    raw = call_gemini(prompt, json_mode=False, temperature=0.35 if (error_log or visual_critique) else 0.55)
     return strip_code_fences(raw) + "\n"
 
 
@@ -549,13 +716,21 @@ def main() -> None:
     # Write script.json
     (proj / "script.json").write_text(json.dumps(plan["script"], indent=2) + "\n", encoding="utf-8")
 
-    # Voice synthesis + Whisper word timings
+    # Voice synthesis + Whisper word timings (+ 1 automatic duration-guard rewrite if outside 38-47s)
     py = str(SCRIPTS / "py")
     run(["bash", py, str(SCRIPTS / "voice.py"), str(proj)])
-    run(["bash", py, str(SCRIPTS / "words.py"), str(proj)])
-
     voiced_dur = float(json.loads((proj / "data" / "lines.json").read_text(encoding="utf-8")).get("duration") or 0.0)
-    log(f"Spoken duration after voice.py: {voiced_dur:.2f} s (target {TARGET_DURATION_RANGE[0]}-{TARGET_DURATION_RANGE[1]} s)")
+    log(
+        f"Spoken duration after voice.py: {voiced_dur:.2f} s "
+        f"(target {TARGET_DURATION_RANGE[0]}-{TARGET_DURATION_RANGE[1]} s, voice={plan['script']['voice']})"
+    )
+    if adjust_script_duration(plan, voiced_dur):
+        (proj / "script.json").write_text(json.dumps(plan["script"], indent=2) + "\n", encoding="utf-8")
+        run(["bash", py, str(SCRIPTS / "voice.py"), str(proj)])
+        voiced_dur = float(json.loads((proj / "data" / "lines.json").read_text(encoding="utf-8")).get("duration") or 0.0)
+        log(f"Spoken duration after rewrite: {voiced_dur:.2f} s")
+
+    run(["bash", py, str(SCRIPTS / "words.py"), str(proj)])
 
     # Configure CPU software WebGL automatically for 3D styles
     cap_env = os.environ.copy()
@@ -591,7 +766,28 @@ def main() -> None:
     run(["bash", py, "tools/mix.py", "."], cwd=proj)
 
     sheet_step = "1.0" if style in SLOW_3D_STYLES else "0.5"
+    sheet_path = proj / "review" / "all.jpg"
     run(["node", "tools/capture.mjs", "sheet", "review/all.jpg", sheet_step, "10"], cwd=proj, env=cap_env)
+
+    # Gemini Vision QA gate — auto-repairs once if severe visual defects are found
+    qa = run_vision_qa(sheet_path, plan)
+    log(f"Vision QA pass 1: pass={qa['pass']} score={qa['score']} | {qa['summary']}")
+    if not qa["pass"] and qa.get("issues"):
+        critique = "\n".join(f"- {iss}" for iss in qa["issues"])
+        log("Visual QA flagged defects — running 1 targeted repair pass on src/shots.js...")
+        repaired_code = build_shots_code(style, proj, plan, previous_code=code, visual_critique=critique)
+        shots_path.write_text(repaired_code, encoding="utf-8")
+        check_res = run(["node", "tools/capture.mjs", "check"], cwd=proj, env=cap_env, check=False)
+        if check_res.returncode == 0 and "CHECK OK" in check_res.stdout and "CHECK FAILED" not in check_res.stdout:
+            code = repaired_code
+            run(["node", "tools/capture.mjs", "cues"], cwd=proj, env=cap_env)
+            run(["bash", py, "tools/mix.py", "."], cwd=proj)
+            run(["node", "tools/capture.mjs", "sheet", "review/all.jpg", sheet_step, "10"], cwd=proj, env=cap_env)
+            qa = run_vision_qa(sheet_path, plan)
+            log(f"Vision QA pass 2: pass={qa['pass']} score={qa['score']} | {qa['summary']}")
+        else:
+            log("Visual repair failed capture.mjs check — restoring previous verified src/shots.js.")
+            shots_path.write_text(code, encoding="utf-8")
 
     cover_t = choose_cover_time(proj, plan.get("cover_line_index", 0))
     run(["node", "tools/capture.mjs", "frames", "review/cover_tmp", str(cover_t)], cwd=proj, env=cap_env)
@@ -613,6 +809,7 @@ def main() -> None:
         "date": today,
         "slug": slug,
         "pillar": pillar,
+        "voice": plan["script"]["voice"],
         "topic": plan.get("topic"),
         "style": style,
         "why_style": plan.get("why_style", ""),
@@ -620,19 +817,23 @@ def main() -> None:
         "caption": plan.get("caption"),
         "hashtags": hashtags,
         "duration_sec": duration,
+        "qa": qa,
         "video_file": f"renders/{mp4_name}",
         "cover_file": "renders/cover.jpg",
         "sources": plan["script"].get("sources", []),
     }
     (proj / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
+    qa_line = f"{'PASS' if qa['pass'] else 'FAIL (downgraded to unlisted)'} — score {qa['score']}/10: {qa['summary']}"
     post_copy = f"""# {meta['title']}
 
 - **Date (IST):** {today}
 - **Pillar:** `{pillar}`
 - **Style:** `{style}` ({meta['why_style']})
+- **Voice:** `{plan['script']['voice']}`
 - **Topic:** {meta['topic']}
 - **Duration:** {duration} s
+- **Vision QA:** {qa_line}
 - **Video:** `renders/{mp4_name}`
 - **Cover:** `renders/cover.jpg`
 

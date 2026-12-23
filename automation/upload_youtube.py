@@ -226,6 +226,17 @@ def main() -> None:
         raise RuntimeError(f"meta.json not found in {proj}")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
 
+    # Safety gate: if Vision QA flagged serious defects, hold back from public posting
+    qa = meta.get("qa") or {}
+    qa_downgraded = False
+    if privacy == "public" and qa.get("pass") is False:
+        log(
+            f"Vision QA failed (score={qa.get('score')}): {qa.get('summary')} "
+            "— downgrading YouTube visibility from 'public' to 'unlisted' for review."
+        )
+        privacy = "unlisted"
+        qa_downgraded = True
+
     video_rel = meta.get("video_file") or ""
     video_path = proj / video_rel if video_rel else next(iter(sorted((proj / "renders").glob("*.mp4"))), Path())
     if not video_path.exists():
@@ -257,7 +268,8 @@ def main() -> None:
             f.write(
                 f"\n---\n\n## YouTube Upload\n\n"
                 f"- **Title:** {body['snippet']['title']}\n"
-                f"- **Visibility:** `{actual_privacy}`\n"
+                f"- **Visibility:** `{actual_privacy}`"
+                f"{' *(downgraded from public by Vision QA)*' if qa_downgraded else ''}\n"
                 f"- **Shorts link:** {shorts_url}\n"
                 f"- **Watch link:** {watch_url}\n"
                 f"- **Thumbnail set:** {'Yes' if thumb_ok else 'Skipped / unavailable'}\n"
