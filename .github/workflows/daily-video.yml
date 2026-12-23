@@ -1,9 +1,9 @@
-name: Daily Faceless Short (2 PM IST)
+name: Daily Faceless Short (3 PM IST)
 
 on:
   schedule:
-    # 08:30 UTC = 14:00 IST (2:00 PM Asia/Kolkata; IST has no DST)
-    - cron: '30 8 * * *'
+    # 09:30 UTC = 15:00 IST (3:00 PM Asia/Kolkata; IST has no DST)
+    - cron: '30 9 * * *'
   workflow_dispatch:
     inputs:
       topic:
@@ -267,7 +267,7 @@ jobs:
               f"https://api.github.com/repos/{os.environ['REPO']}/issues",
               data=json.dumps({
                   "title": f"[FAILED] Daily Faceless Short ({today})",
-                  "body": f"{mention}Today's 2:00 PM IST workflow failed before finishing.\n\nInspect the logs here: {run_url}",
+                  "body": f"{mention}Today's 3:00 PM IST workflow failed before finishing.\n\nInspect the logs here: {run_url}",
               }).encode("utf-8"),
               headers={
                   "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
