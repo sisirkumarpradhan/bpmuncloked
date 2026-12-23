@@ -1,0 +1,156 @@
+{
+ "duration": 37.805,
+ "cues": [
+  {
+   "t": 0.05,
+   "type": "whoosh",
+   "gain": 0.7
+  },
+  {
+   "t": 2.4,
+   "type": "whoosh",
+   "dur": 0.45,
+   "gain": 0.65
+  },
+  {
+   "t": 5.921,
+   "type": "whoosh",
+   "gain": 0.6
+  },
+  {
+   "t": 6.121,
+   "type": "key",
+   "gain": 0.7
+  },
+  {
+   "t": 6.371,
+   "type": "key",
+   "gain": 0.7
+  },
+  {
+   "t": 6.621,
+   "type": "key",
+   "gain": 0.7
+  },
+  {
+   "t": 6.871,
+   "type": "key",
+   "gain": 0.7
+  },
+  {
+   "t": 7.121,
+   "type": "key",
+   "gain": 0.7
+  },
+  {
+   "t": 7.371,
+   "type": "key",
+   "gain": 0.7
+  },
+  {
+   "t": 8.5,
+   "type": "snap",
+   "gain": 0.8
+  },
+  {
+   "t": 12.84,
+   "type": "click",
+   "gain": 0.95
+  },
+  {
+   "t": 13.4,
+   "type": "snap",
+   "gain": 0.9
+  },
+  {
+   "t": 13.58,
+   "type": "snap",
+   "gain": 0.9
+  },
+  {
+   "t": 13.76,
+   "type": "snap",
+   "gain": 0.9
+  },
+  {
+   "t": 13.94,
+   "type": "snap",
+   "gain": 0.9
+  },
+  {
+   "t": 14.12,
+   "type": "snap",
+   "gain": 0.9
+  },
+  {
+   "t": 14.26,
+   "type": "snap",
+   "gain": 0.9
+  },
+  {
+   "t": 14.44,
+   "type": "snap",
+   "gain": 0.9
+  },
+  {
+   "t": 15.48,
+   "type": "ping",
+   "gain": 0.75
+  },
+  {
+   "t": 16.26,
+   "type": "snap",
+   "gain": 0.75
+  },
+  {
+   "t": 17.04,
+   "type": "ping_hi",
+   "gain": 0.8
+  },
+  {
+   "t": 17.56,
+   "type": "ping",
+   "gain": 0.8
+  },
+  {
+   "t": 20,
+   "type": "snap",
+   "gain": 0.7
+  },
+  {
+   "t": 25.78,
+   "type": "warn",
+   "gain": 0.7
+  },
+  {
+   "t": 26.83,
+   "type": "click",
+   "gain": 0.9
+  },
+  {
+   "t": 26.89,
+   "type": "snap",
+   "gain": 0.85
+  },
+  {
+   "t": 27.34,
+   "type": "click",
+   "gain": 0.95
+  },
+  {
+   "t": 27.52,
+   "type": "whoosh",
+   "gain": 0.55
+  },
+  {
+   "t": 31.138,
+   "type": "whoosh",
+   "gain": 0.55
+  },
+  {
+   "t": 31.458,
+   "type": "resolve",
+   "gain": 0.95
+  }
+ ]
+}

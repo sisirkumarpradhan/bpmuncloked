@@ -24,12 +24,13 @@ on:
           - process_modeling
           - bpm_news
       style:
-        description: 'Video style (auto picks the best fast 2D style for the topic)'
+        description: 'Video style (auto uses blueprint-bpm graphical SaaS diagrams)'
         required: false
         type: choice
         default: auto
         options:
           - auto
+          - blueprint-bpm
           - inside-out
           - stick-story
           - paper-atlas

@@ -34,7 +34,8 @@ SCRIPTS = SKILL / "scripts"
 HISTORY_FILE = ROOT / "automation" / "history.json"
 OUT_ROOT = ROOT / "out"
 
-FAST_2D_STYLES = ["inside-out", "stick-story", "paper-atlas"]
+FAST_2D_STYLES = ["blueprint-bpm", "inside-out", "stick-story", "paper-atlas"]
+AUTO_DEFAULT_STYLES = ["blueprint-bpm"]
 SLOW_3D_STYLES = ["deep-dive", "night-file", "tall-tale"]
 ALL_STYLES = FAST_2D_STYLES + SLOW_3D_STYLES
 
@@ -80,7 +81,8 @@ PILLAR_VOICES = {
     "bpm_news": "bm_george",
 }
 STYLE_GUIDE = {
-    "inside-out": "Best for 'what happens inside a workflow / AI agent / BPMN engine' explainers with x-ray cutaways.",
+    "blueprint-bpm": "DEFAULT flagship style — crisp SaaS / Blueprint structural motion graphics with BPMN 2.0 pools, swimlanes, gateways, animated flows/tokens, architecture stacks, KPI tiles, bar charts, Before/After splits, checklists, and XML/code panels. NO cartoon avatars.",
+    "inside-out": "Flat 2D avatar explainer with x-ray cutaways.",
     "stick-story": "Best for 'what would you do if...' survival/playbook steps, incident handling, and process checklists.",
     "paper-atlas": "Best for history/evolution of BPM, BPMN standards, workflows, or enterprise process milestones.",
     "deep-dive": "Best for dramatic 3D science/engineering-style deep dives (slow on CPU runners).",
@@ -339,9 +341,12 @@ def plan_topic_and_script(
     allow_3d: bool,
     forced_pillar: str = "auto",
 ) -> dict:
-    allowed_styles = ALL_STYLES if (allow_3d or forced_style in SLOW_3D_STYLES) else FAST_2D_STYLES
     if forced_style in ALL_STYLES:
         allowed_styles = [forced_style]
+    elif allow_3d:
+        allowed_styles = AUTO_DEFAULT_STYLES + SLOW_3D_STYLES
+    else:
+        allowed_styles = AUTO_DEFAULT_STYLES
 
     pillar = choose_pillar(history, forced_pillar)
     pillar_desc = PILLAR_MAP[pillar]
@@ -612,7 +617,15 @@ PREVIOUS src/shots.js:
 """
 
     branding_rule = (
-        f"""8. Channel branding & hook polish (2D canvas):
+        f"""8. Channel branding & rich structural visuals (blueprint-bpm SaaS style):
+   - Start shot 0 (`S01`) visually rich and in motion immediately at `t = 0` (NO fade from black!).
+   - NO cartoon avatars or stick figures anywhere! Build rich, detailed, multi-element structural visuals on EVERY shot using `K.*`:
+     - Alternate layouts across consecutive shots so the video feels dynamic and executive-grade: BPMN 2.0 `K.pool` + swimlanes + `K.task` + `K.gateway` + `K.flow` with animated tokens, `K.compareSplit`, `K.stackLayers`, `K.kpiCard` + `K.barChart`, `K.codeBox`, `K.checklist`, and `K.card`.
+     - Alternate crisp light dot-grid (`dark=false`) and occasional deep slate (`dark=true`) shots for rhythm.
+     - Keep main diagrams strictly inside `x = 48..1032`, `y = 310..1460` so nothing collides with the header (`y 125..290`) or caption pill (`y = 1665`).
+   - Call `K.channelChrome('{pillar_badge}', i === 0, dark)` at the END of every shot's `draw(lt, d, t)`."""
+        if style == "blueprint-bpm"
+        else f"""8. Channel branding & hook polish (2D canvas):
    - Start shot 0 (`S01`) in motion immediately at `t = 0` (NO fade from black/blank!).
    - Define a tiny helper `drawChannelChrome(showPillar)` and call it at the END of every shot's `draw(lt, d, t)`:
      - Subtle top-right pill/watermark `@BPMUnlocked` around `(x: W - 56, y: 92)` right-aligned, small clean font (`600 28px Inter, sans-serif`), subtle translucent pill so it stays legible without distracting.

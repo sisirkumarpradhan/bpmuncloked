@@ -46,9 +46,10 @@ Every daily run rotates across 5 pillars so the channel stays varied and avoids 
 
 | Style | Mode | Best for |
 | --- | --- | --- |
-| `inside-out` *(auto default)* | 2D | How workflows, AI agents, SAP Signavio, or BPMN engines work inside |
-| `stick-story` *(auto default)* | 2D | Playbooks, checklists, and "what would you do if…" steps |
-| `paper-atlas` *(auto default)* | 2D | History and evolution of BPM, standards, and processes |
+| `blueprint-bpm` *(default)* | 2D SaaS | Graphical & structural diagrams: BPMN 2.0 pools/lanes, gateways, animated flows, KPI tiles, bar charts, architecture stacks, Before/After splits, XML panels & checklists (no cartoon avatars) |
+| `inside-out` | 2D | Flat avatar explainer with x-ray cutaways |
+| `stick-story` | 2D | Playbooks, checklists, and "what would you do if…" steps |
+| `paper-atlas` | 2D | History and evolution of BPM, standards, and processes |
 | `deep-dive` | 3D | Science/engineering-style 3D deep dives *(CPU software GL; slower)* |
 | `night-file` | 3D | Outage mysteries and post-mortems *(CPU software GL; slower)* |
 | `tall-tale` | 3D | Clever automation stories and loopholes *(CPU software GL; slower)* |
