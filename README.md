@@ -78,6 +78,8 @@ Configure under **Settings → Secrets and variables → Actions → New reposit
 | `YOUTUBE_PUBLISH_HOUR_IST` | `17` | Auto-publish hour in IST (`17` = 5:00 PM IST) |
 | `YOUTUBE_PUBLISH_MINUTE_IST` | `0` | Auto-publish minute in IST |
 | `YOUTUBE_CATEGORY_ID` | `27` | YouTube category ID (`27` = Education) |
+| `YOUTUBE_PLAYLIST_NAME` | `Others` | Playlist name to add every uploaded Short to (matched case-insensitively, auto-created if missing) |
+| `YOUTUBE_PLAYLIST_ID` | *(blank)* | Optional exact YouTube playlist ID (overrides `YOUTUBE_PLAYLIST_NAME`) |
 
 ## Running manually
 

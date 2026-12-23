@@ -34,6 +34,8 @@ from pathlib import Path
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 VIDEO_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 THUMB_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
+PLAYLISTS_URL = "https://www.googleapis.com/youtube/v3/playlists"
+PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItems"
 
 
 def log(msg: str) -> None:
@@ -216,6 +218,95 @@ def upload_thumbnail_best_effort(token: str, video_id: str, cover_path: Path) ->
         return False
 
 
+def _yt_api_json(url: str, token: str, *, method: str = "GET", payload: dict | None = None) -> dict:
+    headers = {"Authorization": f"Bearer {token}"}
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json; charset=UTF-8"
+        data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def find_or_create_playlist(token: str, playlist_name: str, playlist_id: str = "") -> tuple[str, str]:
+    """Return (playlist_id, playlist_title). Reuses exact ID if given, else matches title case-insensitively."""
+    if playlist_id.strip():
+        return playlist_id.strip(), playlist_name or playlist_id.strip()
+
+    target = playlist_name.strip().lower()
+    page_token = ""
+    while True:
+        params = {"part": "snippet", "mine": "true", "maxResults": "50"}
+        if page_token:
+            params["pageToken"] = page_token
+        res = _yt_api_json(f"{PLAYLISTS_URL}?{urllib.parse.urlencode(params)}", token)
+        for item in res.get("items") or []:
+            title = ((item.get("snippet") or {}).get("title") or "").strip()
+            if title.lower() == target:
+                return item["id"], title
+        page_token = res.get("nextPageToken") or ""
+        if not page_token:
+            break
+
+    created = _yt_api_json(
+        f"{PLAYLISTS_URL}?part=snippet,status",
+        token,
+        method="POST",
+        payload={
+            "snippet": {
+                "title": playlist_name.strip(),
+                "description": f"BPM Unlocked Shorts — {playlist_name.strip()}",
+            },
+            "status": {"privacyStatus": "public"},
+        },
+    )
+    return created["id"], playlist_name.strip()
+
+
+def add_video_to_playlist_best_effort(
+    token: str,
+    video_id: str,
+    playlist_name: str,
+    playlist_id: str = "",
+) -> tuple[bool, str]:
+    """Add uploaded video to the target YouTube playlist without failing the upload if scope is missing."""
+    if not playlist_name.strip() and not playlist_id.strip():
+        return False, ""
+    try:
+        pid, ptitle = find_or_create_playlist(token, playlist_name, playlist_id)
+        _yt_api_json(
+            f"{PLAYLIST_ITEMS_URL}?part=snippet",
+            token,
+            method="POST",
+            payload={
+                "snippet": {
+                    "playlistId": pid,
+                    "resourceId": {
+                        "kind": "youtube#video",
+                        "videoId": video_id,
+                    },
+                }
+            },
+        )
+        log(f"Added video to YouTube playlist '{ptitle}' ({pid}).")
+        return True, ptitle
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        if exc.code == 403 and "insufficient" in detail.lower():
+            log(
+                "Warning: YOUTUBE_REFRESH_TOKEN does not have playlist permission yet. "
+                "Re-run `python automation/get_youtube_token.py` once (now uses youtube.force-ssl scope) "
+                "and update YOUTUBE_REFRESH_TOKEN in GitHub Secrets."
+            )
+        else:
+            log(f"Warning: could not add video to playlist '{playlist_name}' (HTTP {exc.code}): {detail[:300]}")
+        return False, playlist_name
+    except Exception as exc:
+        log(f"Warning: playlist assignment failed for '{playlist_name}': {exc}")
+        return False, playlist_name
+
+
 def main() -> None:
     if len(sys.argv) < 2:
         raise SystemExit("Usage: upload_youtube.py <project_dir>")
@@ -241,6 +332,8 @@ def main() -> None:
     )
     refresh_token = os.environ.get("YOUTUBE_REFRESH_TOKEN", "").strip()
     category_id = os.environ.get("YOUTUBE_CATEGORY_ID", "27").strip() or "27"
+    playlist_name = os.environ.get("YOUTUBE_PLAYLIST_NAME", "Others").strip()
+    playlist_id = os.environ.get("YOUTUBE_PLAYLIST_ID", "").strip()
 
     missing = [
         name
@@ -304,6 +397,9 @@ def main() -> None:
     log(f"YouTube upload complete! id={video_id} | visibility={actual_privacy}{sched_note} | {shorts_url}")
 
     thumb_ok = upload_thumbnail_best_effort(token, video_id, cover_path)
+    playlist_ok, playlist_label = add_video_to_playlist_best_effort(
+        token, video_id, playlist_name=playlist_name, playlist_id=playlist_id
+    )
 
     set_output("video_id", video_id)
     set_output("shorts_url", shorts_url)
@@ -312,10 +408,19 @@ def main() -> None:
     set_output("visibility", actual_privacy)
     set_output("publish_at_ist", publish_at_label)
     set_output("qa_downgraded", "true" if qa_downgraded else "false")
+    set_output("playlist_added", "true" if playlist_ok else "false")
+    set_output("playlist_name", playlist_label)
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         sched_line = f"- **Scheduled publish:** `{publish_at_label}` *(review/cancel in YouTube Studio before then)*\n" if publish_at_label else ""
+        pl_line = (
+            f"- **Playlist:** `{playlist_label}`\n"
+            if playlist_ok
+            else f"- **Playlist:** Not added yet *(re-run `get_youtube_token.py` once if missing playlist scope)*\n"
+            if playlist_label
+            else ""
+        )
         with open(summary_path, "a", encoding="utf-8") as f:
             f.write(
                 f"\n---\n\n## YouTube Upload\n\n"
@@ -323,6 +428,7 @@ def main() -> None:
                 f"- **Visibility:** `{actual_privacy}`"
                 f"{' *(downgraded from scheduled/public by Vision QA)*' if qa_downgraded else ''}\n"
                 f"{sched_line}"
+                f"{pl_line}"
                 f"- **YouTube Studio (review/cancel):** {studio_url}\n"
                 f"- **Shorts link:** {shorts_url}\n"
                 f"- **Watch link:** {watch_url}\n"

@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 
@@ -80,7 +80,7 @@ def main() -> None:
         }
     )
     url = f"{AUTH_URL}?{params}"
-    print(f"\nOpening browser to authorize YouTube upload (youtube.upload scope)...\nIf it doesn't open, visit:\n{url}\n")
+    print(f"\nOpening browser to authorize YouTube upload + playlist access (youtube.force-ssl scope)...\nIf it doesn't open, visit:\n{url}\n")
     webbrowser.open(url)
 
     while "code" not in result and "error" not in result:

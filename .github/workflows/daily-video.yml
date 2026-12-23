@@ -148,6 +148,8 @@ jobs:
           YOUTUBE_PUBLISH_HOUR_IST: ${{ vars.YOUTUBE_PUBLISH_HOUR_IST || '17' }}
           YOUTUBE_PUBLISH_MINUTE_IST: ${{ vars.YOUTUBE_PUBLISH_MINUTE_IST || '0' }}
           YOUTUBE_CATEGORY_ID: ${{ vars.YOUTUBE_CATEGORY_ID || '27' }}
+          YOUTUBE_PLAYLIST_NAME: ${{ vars.YOUTUBE_PLAYLIST_NAME || 'Others' }}
+          YOUTUBE_PLAYLIST_ID: ${{ vars.YOUTUBE_PLAYLIST_ID || '' }}
         run: |
           python3 automation/upload_youtube.py "${{ steps.gen.outputs.project_dir }}"
 
@@ -168,6 +170,8 @@ jobs:
           YT_VISIBILITY: ${{ steps.yt.outputs.visibility }}
           YT_PUBLISH_AT: ${{ steps.yt.outputs.publish_at_ist }}
           YT_QA_DOWNGRADED: ${{ steps.yt.outputs.qa_downgraded }}
+          YT_PLAYLIST_ADDED: ${{ steps.yt.outputs.playlist_added }}
+          YT_PLAYLIST_NAME: ${{ steps.yt.outputs.playlist_name }}
         run: |
           python3 - <<'PY'
           import json, os, urllib.request
@@ -184,6 +188,8 @@ jobs:
           publish_at = os.environ.get("YT_PUBLISH_AT") or ""
           visibility = os.environ.get("YT_VISIBILITY") or ""
           qa_down = os.environ.get("YT_QA_DOWNGRADED") == "true"
+          pl_added = os.environ.get("YT_PLAYLIST_ADDED") == "true"
+          pl_name = os.environ.get("YT_PLAYLIST_NAME") or ""
           post_copy_path = Path(os.environ.get("POST_COPY") or "")
           post_copy = post_copy_path.read_text(encoding="utf-8") if post_copy_path.exists() else ""
 
@@ -205,6 +211,10 @@ jobs:
               links.append(f"- **Review / Cancel on YouTube Studio:** {studio_url}")
           if shorts_url:
               links.append(f"- **YouTube Preview Link:** {shorts_url}")
+          if pl_added and pl_name:
+              links.append(f"- **YouTube Playlist:** `{pl_name}`")
+          elif pl_name:
+              links.append(f"- **YouTube Playlist:** Pending *(re-run `get_youtube_token.py` once to enable adding to `{pl_name}`)*")
           if gdrive_url:
               links.append(f"- **Google Drive Folder (MP4 + thumbnail):** {gdrive_url}")
           if run_url:
