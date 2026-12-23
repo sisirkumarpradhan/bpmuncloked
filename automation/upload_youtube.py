@@ -20,6 +20,7 @@ CLI args:
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import mimetypes
 import os
@@ -80,7 +81,34 @@ def clean_tags(raw_tags: list[str], max_total_chars: int = 450) -> list[str]:
     return tags
 
 
-def build_metadata(meta: dict, privacy: str, category_id: str) -> dict:
+def set_output(key: str, value: str) -> None:
+    out_path = os.environ.get("GITHUB_OUTPUT")
+    if not out_path:
+        return
+    clean = str(value).replace("\r", " ").replace("\n", " ").strip()
+    with open(out_path, "a", encoding="utf-8") as f:
+        f.write(f"{key}={clean}\n")
+
+
+def compute_publish_at(hour_ist: int = 17, minute_ist: int = 0) -> tuple[str, str]:
+    """Return (UTC ISO-8601 timestamp ending in 'Z', human-readable IST string) for next 5:00 PM IST."""
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    now_ist = dt.datetime.now(ist)
+    target_ist = now_ist.replace(hour=hour_ist, minute=minute_ist, second=0, microsecond=0)
+    # Require at least 10 min lead time so YouTube never rejects a past/imminent publishAt
+    if now_ist >= target_ist - dt.timedelta(minutes=10):
+        target_ist += dt.timedelta(days=1)
+    target_utc = target_ist.astimezone(dt.timezone.utc)
+    label = target_ist.strftime("%Y-%m-%d %I:%M %p IST")
+    return target_utc.strftime("%Y-%m-%dT%H:%M:%SZ"), label
+
+
+def build_metadata(
+    meta: dict,
+    privacy: str,
+    category_id: str,
+    publish_at_utc: str | None = None,
+) -> dict:
     raw_title = (meta.get("title") or meta.get("slug") or "BPM Unlocked Short").replace("*", "").strip()
     title = raw_title[:100].strip()
 
@@ -96,6 +124,15 @@ def build_metadata(meta: dict, privacy: str, category_id: str) -> dict:
 
     tags = clean_tags(list(hashtags_list) + ["BPM", "BPMN", "SAP Signavio", "shorts"])
 
+    status: dict = {
+        "privacyStatus": privacy,
+        "selfDeclaredMadeForKids": False,
+        "embeddable": True,
+        "license": "youtube",
+    }
+    if publish_at_utc and privacy == "private":
+        status["publishAt"] = publish_at_utc
+
     return {
         "snippet": {
             "title": title,
@@ -105,12 +142,7 @@ def build_metadata(meta: dict, privacy: str, category_id: str) -> dict:
             "defaultLanguage": "en",
             "defaultAudioLanguage": "en",
         },
-        "status": {
-            "privacyStatus": privacy,
-            "selfDeclaredMadeForKids": False,
-            "embeddable": True,
-            "license": "youtube",
-        },
+        "status": status,
     }
 
 
@@ -188,13 +220,16 @@ def main() -> None:
     if len(sys.argv) < 2:
         raise SystemExit("Usage: upload_youtube.py <project_dir>")
 
-    privacy = os.environ.get("YOUTUBE_PRIVACY", "public").strip().lower() or "public"
+    privacy = os.environ.get("YOUTUBE_PRIVACY", "scheduled").strip().lower() or "scheduled"
     if privacy == "skip":
         log("Skipping YouTube upload (YOUTUBE_PRIVACY=skip).")
         return
-    if privacy not in {"public", "unlisted", "private"}:
-        log(f"Unknown YOUTUBE_PRIVACY='{privacy}', defaulting to 'public'.")
-        privacy = "public"
+    if privacy not in {"scheduled", "public", "unlisted", "private"}:
+        log(f"Unknown YOUTUBE_PRIVACY='{privacy}', defaulting to 'scheduled'.")
+        privacy = "scheduled"
+
+    publish_hour = int(os.environ.get("YOUTUBE_PUBLISH_HOUR_IST", "17") or "17")
+    publish_minute = int(os.environ.get("YOUTUBE_PUBLISH_MINUTE_IST", "0") or "0")
 
     client_id = (
         os.environ.get("YOUTUBE_CLIENT_ID", "").strip()
@@ -226,16 +261,22 @@ def main() -> None:
         raise RuntimeError(f"meta.json not found in {proj}")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
 
-    # Safety gate: if Vision QA flagged serious defects, hold back from public posting
+    # Safety gate: if Vision QA flagged serious defects, hold back from auto/public posting
     qa = meta.get("qa") or {}
     qa_downgraded = False
-    if privacy == "public" and qa.get("pass") is False:
+    publish_at_utc: str | None = None
+    publish_at_label = ""
+
+    if privacy in {"scheduled", "public"} and qa.get("pass") is False:
         log(
             f"Vision QA failed (score={qa.get('score')}): {qa.get('summary')} "
-            "— downgrading YouTube visibility from 'public' to 'unlisted' for review."
+            "— downgrading YouTube visibility to 'unlisted' (not scheduled for 5 PM) for manual review."
         )
         privacy = "unlisted"
         qa_downgraded = True
+    elif privacy == "scheduled":
+        publish_at_utc, publish_at_label = compute_publish_at(publish_hour, publish_minute)
+        privacy = "private"  # Required by YouTube Data API v3 when status.publishAt is set
 
     video_rel = meta.get("video_file") or ""
     video_path = proj / video_rel if video_rel else next(iter(sorted((proj / "renders").glob("*.mp4"))), Path())
@@ -243,10 +284,11 @@ def main() -> None:
         raise RuntimeError(f"MP4 video file not found under {proj / 'renders'}")
     cover_path = proj / (meta.get("cover_file") or "renders/cover.jpg")
 
-    body = build_metadata(meta, privacy=privacy, category_id=category_id)
+    body = build_metadata(meta, privacy=privacy, category_id=category_id, publish_at_utc=publish_at_utc)
+    sched_note = f" scheduled for {publish_at_label}" if publish_at_label else ""
     log(
         f"Uploading '{body['snippet']['title']}' ({video_path.stat().st_size / (1024 * 1024):.2f} MB) "
-        f"to YouTube as '{privacy}' (category {category_id})..."
+        f"to YouTube as '{privacy}'{sched_note} (category {category_id})..."
     )
 
     token = get_access_token(client_id, client_secret, refresh_token)
@@ -258,18 +300,30 @@ def main() -> None:
     actual_privacy = (result.get("status") or {}).get("privacyStatus", privacy)
     shorts_url = f"https://youtube.com/shorts/{video_id}"
     watch_url = f"https://www.youtube.com/watch?v={video_id}"
-    log(f"YouTube upload complete! id={video_id} | visibility={actual_privacy} | {shorts_url}")
+    studio_url = f"https://studio.youtube.com/video/{video_id}/edit"
+    log(f"YouTube upload complete! id={video_id} | visibility={actual_privacy}{sched_note} | {shorts_url}")
 
     thumb_ok = upload_thumbnail_best_effort(token, video_id, cover_path)
 
+    set_output("video_id", video_id)
+    set_output("shorts_url", shorts_url)
+    set_output("watch_url", watch_url)
+    set_output("studio_url", studio_url)
+    set_output("visibility", actual_privacy)
+    set_output("publish_at_ist", publish_at_label)
+    set_output("qa_downgraded", "true" if qa_downgraded else "false")
+
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
+        sched_line = f"- **Scheduled publish:** `{publish_at_label}` *(review/cancel in YouTube Studio before then)*\n" if publish_at_label else ""
         with open(summary_path, "a", encoding="utf-8") as f:
             f.write(
                 f"\n---\n\n## YouTube Upload\n\n"
                 f"- **Title:** {body['snippet']['title']}\n"
                 f"- **Visibility:** `{actual_privacy}`"
-                f"{' *(downgraded from public by Vision QA)*' if qa_downgraded else ''}\n"
+                f"{' *(downgraded from scheduled/public by Vision QA)*' if qa_downgraded else ''}\n"
+                f"{sched_line}"
+                f"- **YouTube Studio (review/cancel):** {studio_url}\n"
                 f"- **Shorts link:** {shorts_url}\n"
                 f"- **Watch link:** {watch_url}\n"
                 f"- **Thumbnail set:** {'Yes' if thumb_ok else 'Skipped / unavailable'}\n"

@@ -42,11 +42,12 @@ on:
         type: boolean
         default: false
       youtube_privacy:
-        description: 'YouTube upload visibility (skip to disable YouTube upload for this run)'
+        description: 'YouTube visibility (scheduled = private until 5 PM IST auto-publish)'
         required: false
         type: choice
-        default: public
+        default: scheduled
         options:
+          - scheduled
           - public
           - unlisted
           - private
@@ -54,6 +55,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: daily-faceless-short
@@ -127,6 +129,7 @@ jobs:
           python3 automation/generate_video.py
 
       - name: Upload video and thumbnail to Google Drive
+        id: gdrive
         env:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
@@ -135,15 +138,138 @@ jobs:
         run: |
           python3 automation/upload_gdrive.py "${{ steps.gen.outputs.project_dir }}" "${{ steps.gen.outputs.date }}_${{ steps.gen.outputs.slug }}"
 
-      - name: Upload Short to YouTube (optional)
+      - name: Upload Short to YouTube (scheduled 5 PM IST)
+        id: yt
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID || secrets.GDRIVE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET || secrets.GDRIVE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-          YOUTUBE_PRIVACY: ${{ github.event.inputs.youtube_privacy || vars.YOUTUBE_PRIVACY || 'public' }}
+          YOUTUBE_PRIVACY: ${{ github.event.inputs.youtube_privacy || vars.YOUTUBE_PRIVACY || 'scheduled' }}
+          YOUTUBE_PUBLISH_HOUR_IST: ${{ vars.YOUTUBE_PUBLISH_HOUR_IST || '17' }}
+          YOUTUBE_PUBLISH_MINUTE_IST: ${{ vars.YOUTUBE_PUBLISH_MINUTE_IST || '0' }}
           YOUTUBE_CATEGORY_ID: ${{ vars.YOUTUBE_CATEGORY_ID || '27' }}
         run: |
           python3 automation/upload_youtube.py "${{ steps.gen.outputs.project_dir }}"
+
+      - name: Send review notification email (GitHub Issue)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: ${{ steps.gen.outputs.title }}
+          DATE: ${{ steps.gen.outputs.date }}
+          STYLE: ${{ steps.gen.outputs.style }}
+          POST_COPY: ${{ steps.gen.outputs.post_copy }}
+          GDRIVE_URL: ${{ steps.gdrive.outputs.folder_url }}
+          YT_STUDIO_URL: ${{ steps.yt.outputs.studio_url }}
+          YT_SHORTS_URL: ${{ steps.yt.outputs.shorts_url }}
+          YT_VISIBILITY: ${{ steps.yt.outputs.visibility }}
+          YT_PUBLISH_AT: ${{ steps.yt.outputs.publish_at_ist }}
+          YT_QA_DOWNGRADED: ${{ steps.yt.outputs.qa_downgraded }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+
+          repo = os.environ["REPO"]
+          token = os.environ["GH_TOKEN"]
+          title = os.environ.get("TITLE") or "Daily Faceless Short"
+          date = os.environ.get("DATE") or ""
+          run_url = os.environ.get("RUN_URL") or ""
+          gdrive_url = os.environ.get("GDRIVE_URL") or ""
+          studio_url = os.environ.get("YT_STUDIO_URL") or ""
+          shorts_url = os.environ.get("YT_SHORTS_URL") or ""
+          publish_at = os.environ.get("YT_PUBLISH_AT") or ""
+          visibility = os.environ.get("YT_VISIBILITY") or ""
+          qa_down = os.environ.get("YT_QA_DOWNGRADED") == "true"
+          post_copy_path = Path(os.environ.get("POST_COPY") or "")
+          post_copy = post_copy_path.read_text(encoding="utf-8") if post_copy_path.exists() else ""
+
+          if publish_at:
+              subject = f"[Review before 5 PM IST] {title} ({date})"
+              status_line = f"**Scheduled to auto-publish on YouTube at:** `{publish_at}`\n\n> Looks good? Do nothing — YouTube publishes it automatically. Want to cancel or edit it? Open YouTube Studio below before 5:00 PM IST."
+          elif qa_down:
+              subject = f"[QA Hold - Unlisted] {title} ({date})"
+              status_line = "**Vision QA flagged an issue** — uploaded as `unlisted` (NOT scheduled for 5 PM). Please review before making it public."
+          elif studio_url:
+              subject = f"[Ready] {title} ({date})"
+              status_line = f"**Uploaded to YouTube as:** `{visibility}`"
+          else:
+              subject = f"[Ready on Drive] {title} ({date})"
+              status_line = "**Saved to Google Drive** (YouTube upload skipped or not configured)."
+
+          links = []
+          if studio_url:
+              links.append(f"- **Review / Cancel on YouTube Studio:** {studio_url}")
+          if shorts_url:
+              links.append(f"- **YouTube Preview Link:** {shorts_url}")
+          if gdrive_url:
+              links.append(f"- **Google Drive Folder (MP4 + thumbnail):** {gdrive_url}")
+          if run_url:
+              links.append(f"- **Workflow Run Summary & Logs:** {run_url}")
+
+          owner = os.environ.get("OWNER") or ""
+          mention = f"@{owner} — " if owner else ""
+
+          body = "\n".join([
+              f"{mention}{status_line}",
+              "",
+              "### Quick Links",
+              *links,
+              "",
+              "---",
+              "",
+              post_copy,
+          ])
+
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/issues",
+              data=json.dumps({"title": subject[:240], "body": body}).encode("utf-8"),
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              created = json.loads(resp.read().decode("utf-8"))
+          print("Opened review notification issue:", created.get("html_url"))
+          PY
+
+      - name: Send failure alert email (GitHub Issue)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os, urllib.request
+          today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
+          run_url = os.environ.get("RUN_URL") or ""
+          owner = os.environ.get("OWNER") or ""
+          mention = f"@{owner} — " if owner else ""
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['REPO']}/issues",
+              data=json.dumps({
+                  "title": f"[FAILED] Daily Faceless Short ({today})",
+                  "body": f"{mention}Today's 2:00 PM IST workflow failed before finishing.\n\nInspect the logs here: {run_url}",
+              }).encode("utf-8"),
+              headers={
+                  "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              created = json.loads(resp.read().decode("utf-8"))
+          print("Opened failure alert issue:", created.get("html_url"))
+          PY
 
       - name: Commit updated topic history
         run: |

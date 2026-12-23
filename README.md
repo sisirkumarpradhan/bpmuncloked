@@ -20,7 +20,7 @@ Every daily run rotates across 5 pillars so the channel stays varied and avoids 
 2. **Topic, news & script generation:** Picks the next pillar and fresh topic (fetching real recent headlines for `bpm_news` / `signavio`), auto-selects the best matching style, and generates a **40–45 s** `script.json` (11–14 lines, ~105–122 words) + post metadata via the Gemini API (`gemini-3.5-flash-lite` with automatic retry backoff and model fallbacks).
 3. **Voice, duration guard & word timings:** Picks a pillar-matched **Kokoro-82M** voice (`am_michael`, `am_puck`, `af_heart`, or `bm_george`), enforces the **40–45 s** window (auto-rewriting once if outside 38–47 s), and aligns word-level timestamps with **faster-whisper** (`small.en`).
 4. **Animation, branding & Vision QA:** Generates `src/shots.js` with `@BPMUnlocked` watermark and opening pillar badge (`BPM`, `AI WORKFLOWS`, `SAP SIGNAVIO`, `BPMN 2.0`, `BPM NEWS`), validates with `node tools/capture.mjs check` (auto-repairing up to 3 times), runs a **Gemini Vision QA check** on `review/all.jpg` (auto-repairing once if defects are found, and downgrading YouTube visibility to `unlisted` if defects persist), mixes audio (`mix.py`), captures frames, and encodes with `ffmpeg`.
-5. **Delivery:** Uploads only the finished **`.mp4` video** and **`-thumbnail.jpg`** side-by-side directly into **`My Drive / BPM Unlocked Shorts/`**, optionally auto-publishes the Short directly to **YouTube** (`@BPMUnlocked`) via YouTube Data API v3 (`public` by default when `YOUTUBE_REFRESH_TOKEN` is set), writes the title/caption/hashtags/script plus Drive/YouTube links to the GitHub Actions **Summary**, and commits the updated `automation/history.json` (`[skip ci]`).
+5. **Review window (2:00 PM → 5:00 PM IST):** Uploads only the **`.mp4` video** and **`-thumbnail.jpg`** side-by-side into **`My Drive / BPM Unlocked Shorts/`**, uploads the Short to **YouTube** (`@BPMUnlocked`) as `private` **scheduled for 5:00 PM IST auto-publish** (`status.publishAt`), and opens a **GitHub Issue notification (emailed to you automatically)** with direct YouTube Studio, preview, Drive, and script links — giving you 3 hours to review or cancel before it goes live! *(If Vision QA flags a defect, it stays `unlisted` and is NOT scheduled for 5 PM.)* Also emails a failure alert Issue if a run ever breaks.
 
 ## Repository structure
 
@@ -74,7 +74,9 @@ Configure under **Settings → Secrets and variables → Actions → New reposit
 | --- | --- | --- |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Override the primary Gemini model |
 | `GEMINI_FALLBACK_MODELS` | `gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3-flash` | Comma-separated fallback models for `404`/`429`/`503` spikes |
-| `YOUTUBE_PRIVACY` | `public` | Default YouTube upload visibility (`public`, `unlisted`, `private`, or `skip`) |
+| `YOUTUBE_PRIVACY` | `scheduled` | Default visibility (`scheduled` = private until 5 PM IST auto-publish, `public`, `unlisted`, `private`, or `skip`) |
+| `YOUTUBE_PUBLISH_HOUR_IST` | `17` | Auto-publish hour in IST (`17` = 5:00 PM IST) |
+| `YOUTUBE_PUBLISH_MINUTE_IST` | `0` | Auto-publish minute in IST |
 | `YOUTUBE_CATEGORY_ID` | `27` | YouTube category ID (`27` = Education) |
 
 ## Running manually

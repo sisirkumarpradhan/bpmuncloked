@@ -253,6 +253,10 @@ def main() -> None:
                 f.write(f"- [{name}]({link})\n" if link else f"- `{name}`\n")
 
     log(f"Google Drive upload complete: {folder_url}")
+    out_path = os.environ.get("GITHUB_OUTPUT")
+    if out_path:
+        with open(out_path, "a", encoding="utf-8") as f:
+            f.write(f"folder_url={folder_url}\n")
 
 
 if __name__ == "__main__":
