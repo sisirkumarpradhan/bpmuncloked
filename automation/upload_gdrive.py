@@ -1,17 +1,35 @@
 #!/usr/bin/env python3
-"""Upload a generated Faceless Shorts folder to Google Drive (pure Python stdlib).
+"""Upload each day's Faceless Short (.mp4 + thumbnail) into a designated Google Drive folder.
 
-Works with personal Gmail Google Drive accounts AND Google Workspace drives using
-an OAuth2 refresh token (unlike Service Accounts, which have 0 GB personal quota).
+Pure Python stdlib (zero pip dependencies).
+
+Folder organization:
+  <Designated Folder (GDRIVE_FOLDER_ID or app-owned 'BPM Unlocked Shorts')>
+    └── <YYYY-MM-DD>/
+          ├── <YYYY-MM-DD>_<slug>.mp4
+          └── <YYYY-MM-DD>_<slug>-thumbnail.jpg
+
+Safety & self-healing:
+  - Handles bare Drive folder IDs OR full https://drive.google.com/drive/folders/<ID> URLs.
+  - Verifies GDRIVE_FOLDER_ID is actually a folder AND writable (handles drive.readonly vs drive scopes).
+  - If GDRIVE_FOLDER_ID is missing or not writable under the current token scope, falls back to an
+    app-owned folder tagged with appProperties.bpmUnlocked='true' so uploads never collide with
+    read-only manual folders.
+  - Verifies every uploaded file's `parents` includes the target daily folder (explicitly moves it
+    via PATCH if missing).
 
 Required environment variables (GitHub Secrets):
   GDRIVE_CLIENT_ID
   GDRIVE_CLIENT_SECRET
   GDRIVE_REFRESH_TOKEN
-  GDRIVE_FOLDER_ID      (from https://drive.google.com/drive/folders/<FOLDER_ID>)
+
+Optional environment variables:
+  GDRIVE_FOLDER_ID          (bare folder ID or Drive URL)
+  GDRIVE_APP_FOLDER_NAME    (fallback folder name, default: "BPM Unlocked Shorts")
+  GDRIVE_DAILY_SUBFOLDER    ("true" | "false", default: "true")
 
 CLI args:
-  python3 automation/upload_gdrive.py <project_dir> [subfolder_name]
+  python3 automation/upload_gdrive.py <project_dir> [base_name]
 """
 
 from __future__ import annotations
@@ -29,6 +47,9 @@ from pathlib import Path
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 FILES_URL = "https://www.googleapis.com/drive/v3/files"
 UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
+FOLDER_MIME = "application/vnd.google-apps.folder"
+APP_TAG_KEY = "bpmUnlocked"
+APP_TAG_VAL = "true"
 
 
 def log(msg: str) -> None:
@@ -74,7 +95,7 @@ def api_json(url: str, token: str, *, method: str = "GET", payload: dict | None 
 
 def extract_folder_id(raw: str) -> str:
     """Accept either a bare Drive folder ID or a full folders/<ID> URL."""
-    val = raw.strip().strip("/")
+    val = (raw or "").strip().strip("/")
     m = re.search(r"/folders/([a-zA-Z0-9_-]+)", val)
     if m:
         return m.group(1)
@@ -84,17 +105,34 @@ def extract_folder_id(raw: str) -> str:
     return val
 
 
-def find_or_create_folder(token: str, name: str, parent_id: str | None = None) -> str:
+def extract_date_prefix(base_name: str) -> str:
+    """Extract YYYY-MM-DD prefix from base_name (e.g. '2026-12-24_slug' -> '2026-12-24')."""
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})", (base_name or "").strip())
+    return m.group(1) if m else ""
+
+
+def find_or_create_folder(
+    token: str,
+    name: str,
+    parent_id: str | None = None,
+    *,
+    app_owned_only: bool = False,
+) -> str:
     safe_name = name.replace("'", "\\'")
-    parent_clause = f"and '{parent_id}' in parents " if parent_id else ""
-    q = (
-        f"name = '{safe_name}' and mimeType = 'application/vnd.google-apps.folder' "
-        f"{parent_clause}and trashed = false"
-    )
+    clauses = [
+        f"name = '{safe_name}'",
+        f"mimeType = '{FOLDER_MIME}'",
+        "trashed = false",
+    ]
+    if parent_id:
+        clauses.append(f"'{parent_id}' in parents")
+    if app_owned_only:
+        clauses.append(f"appProperties has {{ key='{APP_TAG_KEY}' and value='{APP_TAG_VAL}' }}")
+
     params = urllib.parse.urlencode(
         {
-            "q": q,
-            "fields": "files(id,name)",
+            "q": " and ".join(clauses),
+            "fields": "files(id,name,parents)",
             "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true",
         }
@@ -106,13 +144,14 @@ def find_or_create_folder(token: str, name: str, parent_id: str | None = None) -
 
     payload: dict = {
         "name": name,
-        "mimeType": "application/vnd.google-apps.folder",
+        "mimeType": FOLDER_MIME,
+        "appProperties": {APP_TAG_KEY: APP_TAG_VAL},
     }
     if parent_id:
         payload["parents"] = [parent_id]
 
     created = api_json(
-        f"{FILES_URL}?supportsAllDrives=true&fields=id,name",
+        f"{FILES_URL}?supportsAllDrives=true&fields=id,name,parents",
         token,
         method="POST",
         payload=payload,
@@ -120,19 +159,52 @@ def find_or_create_folder(token: str, name: str, parent_id: str | None = None) -
     return created["id"]
 
 
+def ensure_file_in_folder(token: str, file_info: dict, target_folder_id: str) -> dict:
+    """Confirm uploaded file resides in target_folder_id; explicitly move it if not."""
+    parents = file_info.get("parents") or []
+    if target_folder_id in parents:
+        return file_info
+
+    file_id = file_info.get("id")
+    if not file_id:
+        return file_info
+
+    log(f"  -> Moving '{file_info.get('name')}' into target folder ({target_folder_id})...")
+    q: dict[str, str] = {
+        "addParents": target_folder_id,
+        "supportsAllDrives": "true",
+        "fields": "id,name,parents,webViewLink",
+    }
+    if parents:
+        q["removeParents"] = ",".join(parents)
+    moved = api_json(
+        f"{FILES_URL}/{file_id}?{urllib.parse.urlencode(q)}",
+        token,
+        method="PATCH",
+        payload={},
+    )
+    return moved
+
+
 def upload_file_resumable(token: str, path: Path, parent_id: str, remote_name: str | None = None) -> dict:
     upload_name = remote_name or path.name
     mime_type = mimetypes.guess_type(upload_name)[0] or "application/octet-stream"
     size = path.stat().st_size
 
-    init_url = f"{UPLOAD_URL}?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink"
-    meta = json.dumps({"name": upload_name, "parents": [parent_id]}).encode("utf-8")
+    init_url = f"{UPLOAD_URL}?uploadType=resumable&supportsAllDrives=true&fields=id,name,parents,webViewLink"
+    meta = json.dumps(
+        {
+            "name": upload_name,
+            "parents": [parent_id],
+            "appProperties": {APP_TAG_KEY: APP_TAG_VAL},
+        }
+    ).encode("utf-8")
     init_req = urllib.request.Request(
         init_url,
         data=meta,
         headers={
             "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json; charset=utf-8",
+            "Content-Type": "application/json; charset=UTF-8",
             "X-Upload-Content-Type": mime_type,
             "X-Upload-Content-Length": str(size),
         },
@@ -143,10 +215,10 @@ def upload_file_resumable(token: str, path: Path, parent_id: str, remote_name: s
             session_url = resp.headers.get("Location")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Drive upload init failed for {path.name} (HTTP {exc.code}): {detail}") from exc
+        raise RuntimeError(f"Drive upload init failed for {upload_name} (HTTP {exc.code}): {detail}") from exc
 
     if not session_url:
-        raise RuntimeError(f"Drive did not return a resumable upload Location for {path.name}")
+        raise RuntimeError(f"Drive did not return a resumable upload Location for {upload_name}")
 
     content = path.read_bytes()
     put_req = urllib.request.Request(
@@ -163,7 +235,7 @@ def upload_file_resumable(token: str, path: Path, parent_id: str, remote_name: s
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Drive upload PUT failed for {path.name} (HTTP {exc.code}): {detail}") from exc
+        raise RuntimeError(f"Drive upload PUT failed for {upload_name} (HTTP {exc.code}): {detail}") from exc
 
 
 def collect_files(proj: Path, base_name: str) -> list[tuple[Path, str]]:
@@ -181,15 +253,65 @@ def collect_files(proj: Path, base_name: str) -> list[tuple[Path, str]]:
     return items
 
 
+def resolve_target_folder(
+    token: str,
+    root_folder_id: str,
+    app_folder_name: str,
+    daily_subfolder: str,
+) -> tuple[str, str, str, bool]:
+    """Resolve (target_folder_id, target_label, parent_label, used_fallback)."""
+    if root_folder_id:
+        try:
+            info = api_json(
+                f"{FILES_URL}/{root_folder_id}?supportsAllDrives=true&fields=id,name,mimeType,capabilities(canAddChildren)",
+                token,
+            )
+            if info.get("mimeType") != FOLDER_MIME:
+                log(
+                    f"Warning: GDRIVE_FOLDER_ID ({root_folder_id}) is not a folder "
+                    f"(mimeType={info.get('mimeType')}); using app-owned folder '{app_folder_name}'."
+                )
+            elif (info.get("capabilities") or {}).get("canAddChildren") is False:
+                log(
+                    f"Warning: GDRIVE_FOLDER_ID ('{info.get('name')}') is not writable with the current OAuth scope. "
+                    "Re-run `python automation/get_gdrive_token.py` once (now uses full `drive` scope) to write directly into it. "
+                    f"Falling back to app-owned folder '{app_folder_name}'."
+                )
+            else:
+                parent_id = info["id"]
+                parent_label = info.get("name") or app_folder_name
+                if daily_subfolder:
+                    # Attempt to create/find the dated subfolder INSIDE the designated folder
+                    child_id = find_or_create_folder(token, daily_subfolder, parent_id)
+                    return child_id, f"{parent_label}/{daily_subfolder}", parent_label, False
+                return parent_id, parent_label, parent_label, False
+        except RuntimeError as exc:
+            if "HTTP 404" not in str(exc) and "HTTP 403" not in str(exc):
+                raise
+            log(
+                f"Configured GDRIVE_FOLDER_ID is not writable/accessible under the current token scope ({str(exc)[:140]}). "
+                "Re-run `python automation/get_gdrive_token.py` once (now uses `drive` scope) to write directly into it. "
+                f"Using app-owned folder '{app_folder_name}' in My Drive for now."
+            )
+
+    # Safe fallback: ONLY match app-owned folder created by this script (never collide with a read-only manual folder!)
+    base_id = find_or_create_folder(token, app_folder_name, None, app_owned_only=True)
+    if daily_subfolder:
+        child_id = find_or_create_folder(token, daily_subfolder, base_id, app_owned_only=True)
+        return child_id, f"{app_folder_name}/{daily_subfolder}", app_folder_name, True
+    return base_id, app_folder_name, app_folder_name, True
+
+
 def main() -> None:
     if len(sys.argv) < 2:
-        raise SystemExit("Usage: upload_gdrive.py <project_dir> [subfolder_name]")
+        raise SystemExit("Usage: upload_gdrive.py <project_dir> [base_name]")
 
     client_id = os.environ.get("GDRIVE_CLIENT_ID", "").strip()
     client_secret = os.environ.get("GDRIVE_CLIENT_SECRET", "").strip()
     refresh_token = os.environ.get("GDRIVE_REFRESH_TOKEN", "").strip()
     root_folder_id = extract_folder_id(os.environ.get("GDRIVE_FOLDER_ID", ""))
     app_folder_name = os.environ.get("GDRIVE_APP_FOLDER_NAME", "BPM Unlocked Shorts").strip() or "BPM Unlocked Shorts"
+    use_daily = os.environ.get("GDRIVE_DAILY_SUBFOLDER", "true").strip().lower() not in {"0", "false", "no"}
 
     missing = [
         name
@@ -206,47 +328,40 @@ def main() -> None:
 
     proj = Path(sys.argv[1]).resolve()
     base_name = sys.argv[2].strip() if len(sys.argv) >= 3 and sys.argv[2].strip() else proj.name
+    daily_subfolder = extract_date_prefix(base_name) if use_daily else ""
 
     files = collect_files(proj, base_name)
     if not files:
         raise RuntimeError(f"No video or thumbnail files found to upload under {proj}")
 
     token = get_access_token(client_id, client_secret, refresh_token)
-    folder_id = None
-    folder_label = app_folder_name
-    if root_folder_id:
-        try:
-            # Verify the configured folder is visible under drive.file by listing its metadata
-            info = api_json(
-                f"{FILES_URL}/{root_folder_id}?supportsAllDrives=true&fields=id,name",
-                token,
-            )
-            folder_id = info["id"]
-            folder_label = info.get("name") or app_folder_name
-        except RuntimeError as exc:
-            if "HTTP 404" not in str(exc) and "HTTP 403" not in str(exc):
-                raise
-            log(
-                f"Configured GDRIVE_FOLDER_ID is not accessible under the drive.file scope "
-                f"(manually created folders are hidden from drive.file). "
-                f"Using/creating app-owned folder '{app_folder_name}' in My Drive instead."
-            )
-    if folder_id is None:
-        folder_id = find_or_create_folder(token, app_folder_name, None)
+    folder_id, folder_label, parent_label, used_fallback = resolve_target_folder(
+        token, root_folder_id, app_folder_name, daily_subfolder
+    )
     folder_url = f"https://drive.google.com/drive/folders/{folder_id}"
-    log(f"Uploading {len(files)} file(s) directly to Google Drive folder '{folder_label}' ({folder_url})")
+    log(
+        f"Uploading {len(files)} file(s) to Google Drive folder '{folder_label}' "
+        f"({'app-owned fallback' if used_fallback else 'designated folder'}) -> {folder_url}"
+    )
 
     uploaded: list[dict] = []
     for path, remote_name in files:
         size_mb = path.stat().st_size / (1024 * 1024)
         log(f"  -> {remote_name} ({size_mb:.2f} MB)")
         info = upload_file_resumable(token, path, folder_id, remote_name=remote_name)
+        info = ensure_file_in_folder(token, info, folder_id)
+        parents = info.get("parents") or []
+        in_folder = folder_id in parents
+        log(f"     verified in '{folder_label}': {in_folder} (id={info.get('id')})")
         uploaded.append(info)
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as f:
-            f.write(f"\n---\n\n## Google Drive Upload\n\nSaved to folder: [{folder_label}]({folder_url})\n\n")
+            f.write(
+                f"\n---\n\n## Google Drive Upload\n\n"
+                f"Saved to folder: [{folder_label}]({folder_url})\n\n"
+            )
             for item in uploaded:
                 link = item.get("webViewLink")
                 name = item.get("name", "file")
@@ -257,6 +372,7 @@ def main() -> None:
     if out_path:
         with open(out_path, "a", encoding="utf-8") as f:
             f.write(f"folder_url={folder_url}\n")
+            f.write(f"folder_label={folder_label}\n")
 
 
 if __name__ == "__main__":

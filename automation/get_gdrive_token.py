@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-SCOPE = "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly"
+SCOPE = "https://www.googleapis.com/auth/drive"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 
@@ -77,7 +77,7 @@ def main() -> None:
         }
     )
     url = f"{AUTH_URL}?{params}"
-    print(f"\nOpening browser to authorize Google Drive (drive.file + drive.readonly scopes)...\nIf it doesn't open, visit:\n{url}\n")
+    print(f"\nOpening browser to authorize Google Drive (full drive scope for reading scripts + writing to your designated folder)...\nIf it doesn't open, visit:\n{url}\n")
     webbrowser.open(url)
 
     while "code" not in result and "error" not in result:

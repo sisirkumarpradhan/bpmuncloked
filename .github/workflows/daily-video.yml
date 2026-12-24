@@ -139,7 +139,8 @@ jobs:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
-          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+          GDRIVE_FOLDER_ID: ${{ vars.GDRIVE_FOLDER_ID || '1kntMqPpi9QDvwSmXD7n3m-DybZ4dokdX' }}
+          GDRIVE_DAILY_SUBFOLDER: 'true'
         run: |
           python3 automation/upload_gdrive.py "${{ steps.gen.outputs.project_dir }}" "${{ steps.gen.outputs.date }}_${{ steps.gen.outputs.slug }}"
 
@@ -170,6 +171,7 @@ jobs:
           STYLE: ${{ steps.gen.outputs.style }}
           POST_COPY: ${{ steps.gen.outputs.post_copy }}
           GDRIVE_URL: ${{ steps.gdrive.outputs.folder_url }}
+          GDRIVE_FOLDER_LABEL: ${{ steps.gdrive.outputs.folder_label }}
           YT_STUDIO_URL: ${{ steps.yt.outputs.studio_url }}
           YT_SHORTS_URL: ${{ steps.yt.outputs.shorts_url }}
           YT_VISIBILITY: ${{ steps.yt.outputs.visibility }}
@@ -188,6 +190,7 @@ jobs:
           date = os.environ.get("DATE") or ""
           run_url = os.environ.get("RUN_URL") or ""
           gdrive_url = os.environ.get("GDRIVE_URL") or ""
+          gdrive_label = os.environ.get("GDRIVE_FOLDER_LABEL") or "Google Drive Folder"
           studio_url = os.environ.get("YT_STUDIO_URL") or ""
           shorts_url = os.environ.get("YT_SHORTS_URL") or ""
           publish_at = os.environ.get("YT_PUBLISH_AT") or ""
@@ -221,7 +224,7 @@ jobs:
           elif pl_name:
               links.append(f"- **YouTube Playlist:** Pending *(re-run `get_youtube_token.py` once to enable adding to `{pl_name}`)*")
           if gdrive_url:
-              links.append(f"- **Google Drive Folder (MP4 + thumbnail):** {gdrive_url}")
+              links.append(f"- **Google Drive Folder (`{gdrive_label}` — MP4 + thumbnail):** {gdrive_url}")
           if run_url:
               links.append(f"- **Workflow Run Summary & Logs:** {run_url}")
 
