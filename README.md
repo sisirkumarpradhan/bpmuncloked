@@ -1,6 +1,9 @@
 # BPM Unlocked — Daily Faceless Shorts Automation
 
-Automated cloud pipeline that generates one original **40–45 second** vertical short (`9:16`, 1080×1920) every day at **3:00 PM IST (`09:30 UTC`)** using GitHub Actions, renders it entirely in code (no stock footage or video APIs), and saves the **MP4 video and thumbnail** directly to Google Drive.
+Automated cloud pipeline that generates **two** original **40–45 second** vertical shorts (`9:16`, 1080×1920) every day — at **2:00 PM IST (`08:30 UTC`)** and **5:30 PM IST (`12:00 UTC`)** — using GitHub Actions, renders them entirely in code (`blueprint-bpm` SaaS/BPMN diagrams), saves the **MP4 video and thumbnail** into daily Google Drive folders, and schedules them on YouTube:
+
+- **2:00 PM IST run** → review email → auto-publishes **`Public` same day at 5:00 PM IST (`11:30 UTC`)**
+- **5:30 PM IST run** → review email → auto-publishes **`Public` next day at 8:00 AM IST (`02:30 UTC`)**
 
 Watch published Shorts on YouTube: **[youtube.com/@BPMUnlocked](https://www.youtube.com/@BPMUnlocked)**.
 
@@ -16,18 +19,18 @@ Every daily run rotates across 5 pillars so the channel stays varied and avoids 
 
 ## How it works
 
-1. **Schedule (`09:30 UTC` / `15:00 IST` daily):** Runs in GitHub Actions even when your PC is off (also supports manual **Run workflow** triggers with optional `topic`, `pillar`, `style`, and `allow_3d` overrides).
+1. **Schedule (2× daily in IST):** Runs at **`08:30 UTC` (`2:00 PM IST`)** and **`12:00 UTC` (`5:30 PM IST`)** even when your PC is off (also supports manual **Run workflow** triggers with optional `slot`, `topic`, `pillar`, `style`, and `allow_3d` overrides).
 2. **Topic, news & script generation:** Picks the next pillar and fresh topic (fetching real recent headlines for `bpm_news` / `signavio`), auto-selects the best matching style, and generates a **40–45 s** `script.json` (11–14 lines, ~105–122 words) + post metadata via the Gemini API (`gemini-3.5-flash-lite` with automatic retry backoff and model fallbacks).
 3. **Voice, duration guard & word timings:** Picks a pillar-matched **Kokoro-82M** voice (`am_michael`, `am_puck`, `af_heart`, or `bm_george`), enforces the **40–45 s** window (auto-rewriting once if outside 38–47 s), and aligns word-level timestamps with **faster-whisper** (`small.en`).
 4. **Animation, branding & Vision QA:** Generates `src/shots.js` with `@BPMUnlocked` watermark and opening pillar badge (`BPM`, `AI WORKFLOWS`, `SAP SIGNAVIO`, `BPMN 2.0`, `BPM NEWS`), validates with `node tools/capture.mjs check` (auto-repairing up to 3 times), runs a **Gemini Vision QA check** on `review/all.jpg` (auto-repairing once if defects are found, and downgrading YouTube visibility to `unlisted` if defects persist), mixes audio (`mix.py`), captures frames, and encodes with `ffmpeg`.
-5. **Review window (3:00 PM → 5:00 PM IST):** Uploads only the **`.mp4` video** and **`-thumbnail.jpg`** together inside a daily dated subfolder **`<Designated Folder> / YYYY-MM-DD /`** (verifying both files reside inside that exact folder), uploads the Short to **YouTube** (`@BPMUnlocked`) as `private` **scheduled for 5:00 PM IST auto-publish** (`status.publishAt`), and opens a **GitHub Issue notification (emailed to you automatically)** with direct YouTube Studio, preview, Drive folder, and script links — giving you 2 hours to review or cancel before it goes live! *(If Vision QA flags a defect, it stays `unlisted` and is NOT scheduled for 5 PM.)* Also emails a failure alert Issue if a run ever breaks.
+5. **Review window & scheduled auto-publish:** Uploads only the **`.mp4` video** and **`-thumbnail.jpg`** together inside a daily dated subfolder **`<Designated Folder> / YYYY-MM-DD /`** (prefixed `2pm_` or `530pm_` so both stay clearly ordered), uploads to **YouTube** (`@BPMUnlocked`, **`Others`** playlist) as `private` **scheduled for 5:00 PM IST (afternoon run) or next day 8:00 AM IST (evening run)** (`status.publishAt`), and opens a **GitHub Issue notification (emailed to you automatically)** with direct YouTube Studio, preview, Drive folder, and script links. *(If Vision QA flags a defect, it stays `unlisted` and is NOT scheduled.)* Also emails a failure alert Issue if a run ever breaks.
 
 ## Repository structure
 
 ```text
 .
 ├── .github/workflows/
-│   └── daily-video.yml          # Daily 3 PM IST schedule + manual Run workflow
+│   └── daily-video.yml          # Daily 2 PM & 5:30 PM IST schedule + manual Run workflow
 ├── automation/
 │   ├── generate_video.py        # Pillar rotation, news RSS, Gemini generator, render runner
 │   ├── upload_gdrive.py         # Pure-stdlib Google Drive OAuth2 uploader (video + thumbnail)
@@ -85,7 +88,7 @@ Configure under **Settings → Secrets and variables → Actions → New reposit
 
 ## Running manually
 
-1. Open **Actions → Daily Faceless Short (3 PM IST) → Run workflow**.
+1. Open **Actions → Daily Faceless Short (2 PM & 5:30 PM IST) → Run workflow**.
 2. Optionally enter a custom `topic`, pick a `pillar`, choose a `style`, or enable `allow_3d`.
 3. Once complete, open the **Summary** tab for the title, caption, hashtags, narration script, and direct links to the uploaded `.mp4` and `-thumbnail.jpg` in Google Drive.
 

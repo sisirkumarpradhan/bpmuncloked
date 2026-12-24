@@ -92,17 +92,42 @@ def set_output(key: str, value: str) -> None:
         f.write(f"{key}={clean}\n")
 
 
-def compute_publish_at(hour_ist: int = 17, minute_ist: int = 0) -> tuple[str, str]:
-    """Return (UTC ISO-8601 timestamp ending in 'Z', human-readable IST string) for next 5:00 PM IST."""
+def compute_publish_at(
+    hour_ist: int = 17,
+    minute_ist: int = 0,
+    *,
+    force_next_day: bool = False,
+) -> tuple[str, str]:
+    """Return (UTC ISO-8601 timestamp ending in 'Z', human-readable IST string)."""
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
     now_ist = dt.datetime.now(ist)
     target_ist = now_ist.replace(hour=hour_ist, minute=minute_ist, second=0, microsecond=0)
-    # Require at least 10 min lead time so YouTube never rejects a past/imminent publishAt
-    if now_ist >= target_ist - dt.timedelta(minutes=10):
+    if force_next_day or now_ist >= target_ist - dt.timedelta(minutes=10):
         target_ist += dt.timedelta(days=1)
     target_utc = target_ist.astimezone(dt.timezone.utc)
     label = target_ist.strftime("%Y-%m-%d %I:%M %p IST")
     return target_utc.strftime("%Y-%m-%dT%H:%M:%SZ"), label
+
+
+def resolve_publish_slot(slot: str, default_hour: int = 17, default_minute: int = 0) -> tuple[int, int, bool, str]:
+    """Return (hour_ist, minute_ist, force_next_day, slot_name).
+
+    Slots:
+      - 'afternoon': same day 5:00 PM IST (falls to next day only if already past 4:50 PM IST)
+      - 'evening':   next day 8:00 AM IST
+      - 'auto':      afternoon (5:00 PM IST) before 4:50 PM IST, else evening (next day 8:00 AM IST)
+    """
+    s = (slot or "auto").strip().lower()
+    if s in {"evening", "evening_530pm", "530pm", "8am"}:
+        return 8, 0, True, "evening"
+    if s in {"afternoon", "afternoon_2pm", "2pm", "5pm"}:
+        return default_hour, default_minute, False, "afternoon"
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    now_ist = dt.datetime.now(ist)
+    cutoff = now_ist.replace(hour=default_hour, minute=default_minute, second=0, microsecond=0) - dt.timedelta(minutes=10)
+    if now_ist >= cutoff:
+        return 8, 0, True, "evening"
+    return default_hour, default_minute, False, "afternoon"
 
 
 def build_metadata(
@@ -321,6 +346,7 @@ def main() -> None:
 
     publish_hour = int(os.environ.get("YOUTUBE_PUBLISH_HOUR_IST", "17") or "17")
     publish_minute = int(os.environ.get("YOUTUBE_PUBLISH_MINUTE_IST", "0") or "0")
+    publish_slot = os.environ.get("YOUTUBE_SLOT", "auto").strip().lower() or "auto"
 
     client_id = (
         os.environ.get("YOUTUBE_CLIENT_ID", "").strip()
@@ -368,7 +394,9 @@ def main() -> None:
         privacy = "unlisted"
         qa_downgraded = True
     elif privacy == "scheduled":
-        publish_at_utc, publish_at_label = compute_publish_at(publish_hour, publish_minute)
+        h_ist, m_ist, force_next, slot_name = resolve_publish_slot(publish_slot, publish_hour, publish_minute)
+        publish_at_utc, publish_at_label = compute_publish_at(h_ist, m_ist, force_next_day=force_next)
+        log(f"Resolved publish slot '{slot_name}' -> {publish_at_label} ({publish_at_utc})")
         privacy = "private"  # Required by YouTube Data API v3 when status.publishAt is set
 
     video_rel = meta.get("video_file") or ""

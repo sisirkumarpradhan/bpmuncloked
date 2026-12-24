@@ -1,11 +1,22 @@
-name: Daily Faceless Short (3 PM IST)
+name: Daily Faceless Short (2 PM & 5:30 PM IST)
 
 on:
   schedule:
-    # 09:30 UTC = 15:00 IST (3:00 PM Asia/Kolkata; IST has no DST)
-    - cron: '30 9 * * *'
+    # 08:30 UTC = 14:00 IST (2:00 PM)  -> publishes same day at 5:00 PM IST (11:30 UTC)
+    - cron: '30 8 * * *'
+    # 12:00 UTC = 17:30 IST (5:30 PM)  -> publishes next day at 8:00 AM IST (02:30 UTC)
+    - cron: '0 12 * * *'
   workflow_dispatch:
     inputs:
+      slot:
+        description: 'Publish slot (auto: 5 PM IST if before 4:50 PM, else next day 8 AM IST)'
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - afternoon
+          - evening
       topic:
         description: 'Optional custom topic (leave blank to auto-rotate pillars & topics)'
         required: false
@@ -43,7 +54,7 @@ on:
         type: boolean
         default: false
       youtube_privacy:
-        description: 'YouTube visibility (scheduled = private until 5 PM IST auto-publish)'
+        description: 'YouTube visibility (scheduled = private until 5 PM IST / next day 8 AM IST)'
         required: false
         type: choice
         default: scheduled
@@ -117,6 +128,31 @@ jobs:
           chmod +x faceless-shorts-skill/faceless-shorts/scripts/*.sh faceless-shorts-skill/faceless-shorts/scripts/py
           bash faceless-shorts-skill/faceless-shorts/scripts/setup.sh
 
+      - name: Determine schedule slot
+        id: slot
+        run: |
+          if [ "${{ github.event.schedule }}" = "0 12 * * *" ]; then
+            echo "name=evening" >> "$GITHUB_OUTPUT"
+            echo "tag=530pm" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "30 8 * * *" ]; then
+            echo "name=afternoon" >> "$GITHUB_OUTPUT"
+            echo "tag=2pm" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.inputs.slot }}" = "evening" ]; then
+            echo "name=evening" >> "$GITHUB_OUTPUT"
+            echo "tag=530pm" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.inputs.slot }}" = "afternoon" ]; then
+            echo "name=afternoon" >> "$GITHUB_OUTPUT"
+            echo "tag=2pm" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=auto" >> "$GITHUB_OUTPUT"
+            HOUR_IST="$(TZ=Asia/Kolkata date +%H%M)"
+            if [ "$HOUR_IST" -ge 1650 ]; then
+              echo "tag=530pm" >> "$GITHUB_OUTPUT"
+            else
+              echo "tag=2pm" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
       - name: Generate daily BPM / BPMN / AI video
         id: gen
         env:
@@ -142,15 +178,16 @@ jobs:
           GDRIVE_FOLDER_ID: ${{ vars.GDRIVE_FOLDER_ID || '1kntMqPpi9QDvwSmXD7n3m-DybZ4dokdX' }}
           GDRIVE_DAILY_SUBFOLDER: 'true'
         run: |
-          python3 automation/upload_gdrive.py "${{ steps.gen.outputs.project_dir }}" "${{ steps.gen.outputs.date }}_${{ steps.gen.outputs.slug }}"
+          python3 automation/upload_gdrive.py "${{ steps.gen.outputs.project_dir }}" "${{ steps.gen.outputs.date }}_${{ steps.slot.outputs.tag }}_${{ steps.gen.outputs.slug }}"
 
-      - name: Upload Short to YouTube (scheduled 5 PM IST)
+      - name: Upload Short to YouTube (5 PM IST / next day 8 AM IST)
         id: yt
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID || secrets.GDRIVE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET || secrets.GDRIVE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           YOUTUBE_PRIVACY: ${{ github.event.inputs.youtube_privacy || vars.YOUTUBE_PRIVACY || 'scheduled' }}
+          YOUTUBE_SLOT: ${{ steps.slot.outputs.name }}
           YOUTUBE_PUBLISH_HOUR_IST: ${{ vars.YOUTUBE_PUBLISH_HOUR_IST || '17' }}
           YOUTUBE_PUBLISH_MINUTE_IST: ${{ vars.YOUTUBE_PUBLISH_MINUTE_IST || '0' }}
           YOUTUBE_CATEGORY_ID: ${{ vars.YOUTUBE_CATEGORY_ID || '27' }}
@@ -202,8 +239,8 @@ jobs:
           post_copy = post_copy_path.read_text(encoding="utf-8") if post_copy_path.exists() else ""
 
           if publish_at:
-              subject = f"[Review before 5 PM IST] {title} ({date})"
-              status_line = f"**Scheduled to auto-publish on YouTube at:** `{publish_at}`\n\n> Looks good? Do nothing — YouTube publishes it automatically. Want to cancel or edit it? Open YouTube Studio below before 5:00 PM IST."
+              subject = f"[Review before {publish_at}] {title}"
+              status_line = f"**Scheduled to auto-publish on YouTube at:** `{publish_at}`\n\n> Looks good? Do nothing — YouTube publishes it automatically. Want to cancel or edit it? Open YouTube Studio below before then."
           elif qa_down:
               subject = f"[QA Hold - Unlisted] {title} ({date})"
               status_line = "**Vision QA flagged an issue** — uploaded as `unlisted` (NOT scheduled for 5 PM). Please review before making it public."
@@ -275,7 +312,7 @@ jobs:
               f"https://api.github.com/repos/{os.environ['REPO']}/issues",
               data=json.dumps({
                   "title": f"[FAILED] Daily Faceless Short ({today})",
-                  "body": f"{mention}Today's 3:00 PM IST workflow failed before finishing.\n\nInspect the logs here: {run_url}",
+                  "body": f"{mention}Today's scheduled Faceless Short workflow failed before finishing.\n\nInspect the logs here: {run_url}",
               }).encode("utf-8"),
               headers={
                   "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
