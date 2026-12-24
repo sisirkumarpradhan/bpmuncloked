@@ -7,7 +7,7 @@ Reference guide for configuring and maintaining the **2× daily** GitHub Actions
 ## Scripts overview
 - `generate_video.py` — Checks the date-wise Google Doc script queue first, otherwise rotates across the 5 content pillars (**BPM, AI, SAP Signavio, Process modeling, Latest BPM news**), selects pillar-matched Kokoro voices, enforces **40–45 s** length, renders **`blueprint-bpm`** diagrams, and runs **Gemini Vision QA** before upload.
 - `read_gdrive_scripts.py` — Parses daily date-matched scripts from a Google Doc or `.docx` Word file (pure Python stdlib, zero pip packages).
-- `upload_gdrive.py` — Uploads only `<date>_<slot>_<slug>.mp4` and `<date>_<slot>_<slug>-thumbnail.jpg` into `<Designated Folder> / YYYY-MM-DD /` and verifies parent placement.
+- `upload_gdrive.py` — Uploads only `<Video Title>.mp4` and `<Video Title> - Thumbnail.jpg` into `<Designated Folder> / YYYY-MM-DD /` and verifies parent placement.
 - `upload_youtube.py` — Uploads to YouTube via Data API v3 with native `status.publishAt` scheduling (`5:00 PM IST` / `next day 8:00 AM IST`), best-effort thumbnail, and playlist assignment (`Others`).
 - `get_gdrive_token.py` / `get_youtube_token.py` — One-time local helpers to mint OAuth2 refresh tokens on your PC.
 - `history.json` — Tracks generated topics, pillars, and used Google Doc script hashes so nothing repeats.

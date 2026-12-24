@@ -238,18 +238,28 @@ def upload_file_resumable(token: str, path: Path, parent_id: str, remote_name: s
         raise RuntimeError(f"Drive upload PUT failed for {upload_name} (HTTP {exc.code}): {detail}") from exc
 
 
-def collect_files(proj: Path, base_name: str) -> list[tuple[Path, str]]:
-    """Return ONLY the rendered MP4 video and its thumbnail image, renamed cleanly side-by-side."""
+def sanitize_filename(title: str, max_len: int = 90) -> str:
+    """Turn a video title into a clean, readable Google Drive filename (no date prefix)."""
+    s = (title or "").replace("*", "")
+    s = re.sub(r'[\\/:?"<>|]+', " ", s)
+    s = re.sub(r"\s+", " ", s).strip(" .-")
+    if len(s) > max_len:
+        s = s[:max_len].rstrip(" .-")
+    return s
+
+
+def collect_files(proj: Path, file_base_name: str) -> list[tuple[Path, str]]:
+    """Return ONLY the rendered MP4 video and its thumbnail image, named cleanly after the title."""
     items: list[tuple[Path, str]] = []
     renders = proj / "renders"
     if renders.exists():
         mp4s = sorted(renders.glob("*.mp4"))
         for idx, mp4 in enumerate(mp4s):
-            suffix = "" if idx == 0 else f"-{idx + 1}"
-            items.append((mp4, f"{base_name}{suffix}.mp4"))
+            suffix = "" if idx == 0 else f" ({idx + 1})"
+            items.append((mp4, f"{file_base_name}{suffix}.mp4"))
         cover = renders / "cover.jpg"
         if cover.exists():
-            items.append((cover, f"{base_name}-thumbnail.jpg"))
+            items.append((cover, f"{file_base_name} - Thumbnail.jpg"))
     return items
 
 
@@ -328,9 +338,23 @@ def main() -> None:
 
     proj = Path(sys.argv[1]).resolve()
     base_name = sys.argv[2].strip() if len(sys.argv) >= 3 and sys.argv[2].strip() else proj.name
-    daily_subfolder = extract_date_prefix(base_name) if use_daily else ""
 
-    files = collect_files(proj, base_name)
+    # Prefer the exact human-readable video title from meta.json for Drive filenames
+    meta_title = ""
+    meta_date = ""
+    meta_path = proj / "meta.json"
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta_title = str(meta.get("title") or "").strip()
+            meta_date = str(meta.get("date") or "").strip()
+        except Exception:
+            pass
+
+    file_base_name = sanitize_filename(meta_title) or base_name
+    daily_subfolder = extract_date_prefix(meta_date or base_name) if use_daily else ""
+
+    files = collect_files(proj, file_base_name)
     if not files:
         raise RuntimeError(f"No video or thumbnail files found to upload under {proj}")
 
