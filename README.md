@@ -67,6 +67,7 @@ Configure under **Settings → Secrets and variables → Actions → New reposit
 | `GDRIVE_CLIENT_SECRET` | Google Cloud Desktop OAuth Client Secret |
 | `GDRIVE_REFRESH_TOKEN` | OAuth2 refresh token (`drive.file` scope) from `python automation/get_gdrive_token.py` |
 | `GDRIVE_FOLDER_ID` | *(Optional)* Drive folder ID; falls back to auto-created `BPM Unlocked Shorts` under `drive.file` |
+| `GDRIVE_SCRIPTS_FILE_ID` | *(Optional)* Drive file ID or URL of a `.docx` Word file / Google Doc containing queued scripts (picks the next unused script daily, falls back to auto-topics when done) |
 | `YOUTUBE_REFRESH_TOKEN` | *(Optional)* Enables free auto-posting to YouTube; generated via `python automation/get_youtube_token.py` (reuses `GDRIVE_CLIENT_ID` & `GDRIVE_CLIENT_SECRET`) |
 
 ### Optional repository variables

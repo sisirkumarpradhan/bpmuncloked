@@ -126,6 +126,10 @@ jobs:
           INPUT_PILLAR: ${{ github.event.inputs.pillar || 'auto' }}
           INPUT_STYLE: ${{ github.event.inputs.style || 'auto' }}
           ALLOW_3D: ${{ github.event.inputs.allow_3d || 'false' }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          GDRIVE_SCRIPTS_FILE_ID: ${{ secrets.GDRIVE_SCRIPTS_FILE_ID || vars.GDRIVE_SCRIPTS_FILE_ID || '1vxMddLr6xp4mKvEQLqrsBpBYeLfCYxto8hpeZ4XIiq8' }}
         run: |
           python3 automation/generate_video.py
 

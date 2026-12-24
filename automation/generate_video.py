@@ -28,6 +28,9 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from read_gdrive_scripts import pick_next_script_from_gdrive
+
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "faceless-shorts-skill" / "faceless-shorts"
 SCRIPTS = SKILL / "scripts"
@@ -340,7 +343,13 @@ def plan_topic_and_script(
     forced_style: str,
     allow_3d: bool,
     forced_pillar: str = "auto",
+    drive_script: dict | None = None,
 ) -> dict:
+    if drive_script and drive_script.get("style") in ALL_STYLES and forced_style not in ALL_STYLES:
+        forced_style = drive_script["style"]
+    if drive_script and drive_script.get("pillar") in PILLAR_MAP and forced_pillar == "auto":
+        forced_pillar = drive_script["pillar"]
+
     if forced_style in ALL_STYLES:
         allowed_styles = [forced_style]
     elif allow_3d:
@@ -352,7 +361,7 @@ def plan_topic_and_script(
     pillar_desc = PILLAR_MAP[pillar]
 
     news_items: list[dict] = []
-    if not forced_topic and pillar in ("bpm_news", "signavio"):
+    if not forced_topic and not drive_script and pillar in ("bpm_news", "signavio"):
         log(f"Fetching recent headlines for pillar '{pillar}'...")
         news_items = fetch_bpm_news(history, pillar)
         log(f"Fetched {len(news_items)} fresh headline(s).")
@@ -383,7 +392,17 @@ def plan_topic_and_script(
     past_block = "\n".join(past_topics) if past_topics else "(none yet)"
     styles_block = "\n".join(f"- {s}: {STYLE_GUIDE[s]}" for s in allowed_styles)
 
-    if forced_topic:
+    if drive_script:
+        title_hint = f'Suggested title: "{drive_script["title"]}".' if drive_script.get("title") else ""
+        topic_rule = (
+            "USE THE USER'S EXACT SCRIPT BELOW (from their Google Drive Word file). "
+            "Preserve their exact words and meaning — ONLY split the narration into 2.0-3.8s visual CUT lines, "
+            "space out acronyms slightly inside `text` if needed for Kokoro TTS, and create matching `*highlighted` captions, "
+            "title, description, hashtags, and `sources`.\n"
+            f"{title_hint}\n\n"
+            f"USER SCRIPT:\n\"\"\"\n{drive_script['script_text']}\n\"\"\""
+        )
+    elif forced_topic:
         topic_rule = f'Use this exact topic: "{forced_topic}".'
     elif pillar == "bpm_news" and not news_items:
         topic_rule = (
@@ -463,6 +482,10 @@ Script quality & length rules:
     script["outro"] = 0.85
     script["gap"] = 0.28
     script["music"] = "bed"
+    if not drive_script:
+        script["lines"] = script.get("lines") or []
+    plan["source_script_hash"] = drive_script["hash"] if drive_script else ""
+    plan["source_script_file"] = drive_script.get("source_file", "") if drive_script else ""
     plan["script"] = script
     plan["slug"] = slugify(plan.get("slug") or plan.get("title") or "bpm-short")
     return plan
@@ -703,7 +726,11 @@ def main() -> None:
     history = load_history()
     log(f"Loaded {len(history)} previous topic(s) from history.")
 
-    plan = plan_topic_and_script(history, forced_topic, forced_style, allow_3d, forced_pillar)
+    drive_script = None
+    if not forced_topic:
+        drive_script = pick_next_script_from_gdrive(history, target_date=today, logger=log)
+
+    plan = plan_topic_and_script(history, forced_topic, forced_style, allow_3d, forced_pillar, drive_script=drive_script)
     style = plan["style"]
     pillar = plan.get("pillar", "bpm")
     slug = f"{today}-{plan['slug']}"
@@ -737,11 +764,13 @@ def main() -> None:
         f"Spoken duration after voice.py: {voiced_dur:.2f} s "
         f"(target {TARGET_DURATION_RANGE[0]}-{TARGET_DURATION_RANGE[1]} s, voice={plan['script']['voice']})"
     )
-    if adjust_script_duration(plan, voiced_dur):
+    if not plan.get("source_script_hash") and adjust_script_duration(plan, voiced_dur):
         (proj / "script.json").write_text(json.dumps(plan["script"], indent=2) + "\n", encoding="utf-8")
         run(["bash", py, str(SCRIPTS / "voice.py"), str(proj)])
         voiced_dur = float(json.loads((proj / "data" / "lines.json").read_text(encoding="utf-8")).get("duration") or 0.0)
         log(f"Spoken duration after rewrite: {voiced_dur:.2f} s")
+    elif plan.get("source_script_hash"):
+        log("Using user-supplied Google Drive Word script — skipping automatic duration rewrite to preserve exact wording.")
 
     run(["bash", py, str(SCRIPTS / "words.py"), str(proj)])
 
@@ -862,18 +891,20 @@ def main() -> None:
     post_copy_path = proj / "POST_COPY.md"
     post_copy_path.write_text(post_copy, encoding="utf-8")
 
-    # Record in history so future daily runs rotate pillars and avoid repeating topics
-    history.append(
-        {
-            "date": today,
-            "slug": slug,
-            "pillar": pillar,
-            "title": meta["title"],
-            "topic": meta["topic"],
-            "style": style,
-            "duration_sec": duration,
-        }
-    )
+    # Record in history so future daily runs rotate pillars and avoid repeating topics or Word scripts
+    entry = {
+        "date": today,
+        "slug": slug,
+        "pillar": pillar,
+        "title": meta["title"],
+        "topic": meta["topic"],
+        "style": style,
+        "duration_sec": duration,
+    }
+    if plan.get("source_script_hash"):
+        entry["source_script_hash"] = plan["source_script_hash"]
+        entry["source_script_file"] = plan.get("source_script_file", "")
+    history.append(entry)
     save_history(history)
 
     rel_proj = proj.relative_to(ROOT).as_posix()
