@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Read and parse queued video scripts from a Word (.docx) or Google Doc file on Google Drive.
+"""Read and parse daily scripts from the BPM Unlocked Google Doc or a Word (.docx) file.
 
 Pure Python stdlib (zipfile + xml.etree.ElementTree — zero pip dependencies).
+
+Supports TWO formats automatically:
+  1. BPM Unlocked Daily Script Log (Google Docs table format):
+       - Date heading with optional weekday:  "Thursday, December 24, 2026"
+       - Multiple scripts under one date:     "Top Topic: ..." and "Script 2 (...): ..."
+       - "Ready-to-Record Script" 3-col table: Beat & Time | Visual / Diagram Cue | Spoken Narration
+       - Optional "Saveable Cheat-Sheet Frame" 2-col table (passed to shot renderer!)
+       - Stops cleanly before "Backup Video Ideas"
+  2. Simple plain-text / Word format separated by `---` with optional `Date:`, `Title:`, `Pillar:`, `Style:`.
 
 Environment variables:
   GDRIVE_CLIENT_ID
   GDRIVE_CLIENT_SECRET
   GDRIVE_REFRESH_TOKEN
   GDRIVE_SCRIPTS_FILE_ID   (bare Drive file ID OR full Google Drive / Docs URL)
-
-Requires OAuth scope `drive.readonly` (or `drive`) to read manually uploaded files.
-When configured with only `drive.file`, logs a clear hint and returns None gracefully.
 """
 
 from __future__ import annotations
@@ -33,6 +39,18 @@ FILES_URL = "https://www.googleapis.com/drive/v3/files"
 W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 GDOC_MIME = "application/vnd.google-apps.document"
+
+WEEKDAY_RE = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+MONTH_RE = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
+FULL_DATE_LINE_RE = re.compile(
+    rf"^(?:{WEEKDAY_RE},?\s+)?("
+    rf"\d{{4}}[-/]\d{{1,2}}[-/]\d{{1,2}}|"
+    rf"\d{{1,2}}[-/]\d{{1,2}}[-/]\d{{2,4}}|"
+    rf"\d{{1,2}}(?:st|nd|rd|th)?\s+{MONTH_RE}\s+\d{{4}}|"
+    rf"{MONTH_RE}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}"
+    rf")$",
+    flags=re.I,
+)
 
 
 def extract_file_id(raw: str) -> str:
@@ -78,18 +96,17 @@ def extract_text_from_docx_bytes(raw_bytes: bytes) -> str:
         line = "".join(runs).strip()
         if line:
             paragraphs.append(line)
-        else:
-            # Preserve blank lines between paragraphs/sections
-            if paragraphs and paragraphs[-1] != "":
-                paragraphs.append("")
+        elif paragraphs and paragraphs[-1] != "":
+            paragraphs.append("")
     return "\n".join(paragraphs).strip()
 
 
 def parse_date_iso(raw: str) -> str:
-    """Normalize common human date strings to YYYY-MM-DD, or '' if unrecognized."""
+    """Normalize common human date strings (with optional weekday) to YYYY-MM-DD."""
     s = (raw or "").strip()
     if not s:
         return ""
+    s = re.sub(rf"^{WEEKDAY_RE},?\s+", "", s, flags=re.I)
     s = re.sub(r"(\d+)(?:st|nd|rd|th)\b", r"\1", s, flags=re.I)
     s = re.sub(r"\s+", " ", s.replace(",", " ")).strip()
     for fmt in (
@@ -111,6 +128,195 @@ def parse_date_iso(raw: str) -> str:
     return ""
 
 
+def _infer_pillar(title: str, text: str) -> str:
+    blob = f"{title} {text}".lower()
+    if "signavio" in blob:
+        return "signavio"
+    if "bpmn" in blob or "gateway" in blob or "swimlane" in blob or "call activity" in blob:
+        return "process_modeling"
+    if "news" in blob or "release" in blob or "gartner" in blob or "announced" in blob:
+        return "bpm_news"
+    if "ai agent" in blob or "llm" in blob or "copilot" in blob:
+        return "ai"
+    return "bpm"
+
+
+def _strip_quotes(s: str) -> str:
+    t = s.strip()
+    if len(t) >= 2 and ((t[0] == '"' and t[-1] == '"') or (t[0] == "\u201c" and t[-1] == "\u201d")):
+        t = t[1:-1].strip()
+    return t
+
+
+def _split_structured_table_doc(full_text: str) -> list[dict]:
+    """Parse Google Docs exported table format (Beat & Time | Visual Cue | Spoken Narration)."""
+    text = (full_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    entries: list[dict] = []
+
+    current_date = ""
+    current_title = ""
+    current_source = ""
+    title_candidates: list[str] = []
+
+    i = 0
+    n = len(lines)
+    while i < n:
+        stripped = lines[i].strip()
+        if not stripped:
+            i += 1
+            continue
+
+        # Date heading (e.g., "Thursday, December 24, 2026")
+        if FULL_DATE_LINE_RE.match(stripped):
+            d = parse_date_iso(stripped)
+            if d:
+                current_date = d
+                current_title = ""
+                current_source = ""
+                title_candidates = []
+                i += 1
+                continue
+
+        # Stop/reset at Backup Video Ideas section (skip backup table until next date heading!)
+        if re.match(r"^backup\s+video\s+ideas", stripped, flags=re.I):
+            i += 1
+            while i < n:
+                nxt = lines[i].strip()
+                if FULL_DATE_LINE_RE.match(nxt) and parse_date_iso(nxt):
+                    break
+                i += 1
+            continue
+
+        # Topic / Script header lines
+        m_top = re.match(r"^top\s+topic\s*:\s*(.+)$", stripped, flags=re.I)
+        if m_top:
+            current_title = m_top.group(1).strip()
+            current_source = ""
+            title_candidates = []
+            i += 1
+            continue
+
+        m_sc = re.match(r"^script\s+\d+[^:]*:\s*(.+)$", stripped, flags=re.I)
+        if m_sc:
+            current_title = m_sc.group(1).strip()
+            current_source = ""
+            title_candidates = []
+            i += 1
+            continue
+
+        # Numbered title options ("1. 3 BPMN Mistakes...")
+        m_num = re.match(r"^\d+\.\s+(.+)$", stripped)
+        if m_num and not stripped.lower().startswith("ready-to-record"):
+            title_candidates.append(m_num.group(1).strip())
+            i += 1
+            continue
+
+        # Source reference line (just after Top Topic / Script header)
+        if (current_title and not current_source and not title_candidates
+                and not re.match(r"^(?:ready-to-record|beat\s*&\s*time|saveable)", stripped, flags=re.I)):
+            current_source = stripped
+            i += 1
+            continue
+
+        # Detect start of the 3-column script table ("Beat & Time")
+        if re.match(r"^beat\s*&\s*time\b", stripped, flags=re.I):
+            i += 1
+            # Collect non-empty raw lines after "Beat & Time" until next section heading
+            # Skip the 2 remaining header cells ("Visual / ... Cue", "Spoken Narration")
+            skipped_hdr = 0
+            while i < n and skipped_hdr < 2:
+                s = lines[i].strip()
+                if s:
+                    skipped_hdr += 1
+                i += 1
+
+            cells: list[str] = []
+            while i < n:
+                s = lines[i].strip()
+                if not s:
+                    i += 1
+                    continue
+                # End of script table when hitting next section header
+                if (
+                    re.match(r"^saveable\s+cheat", s, flags=re.I)
+                    or re.match(r"^backup\s+video\s+ideas", s, flags=re.I)
+                    or re.match(r"^script\s+\d+[^:]*:", s, flags=re.I)
+                    or re.match(r"^top\s+topic\s*:", s, flags=re.I)
+                    or (FULL_DATE_LINE_RE.match(s) and parse_date_iso(s))
+                ):
+                    break
+                cells.append(s)
+                i += 1
+
+            beats: list[dict] = []
+            narration_parts: list[str] = []
+            for k in range(0, len(cells) - 2, 3):
+                beat_lbl = cells[k]
+                visual_cue = cells[k + 1]
+                spoken = _strip_quotes(cells[k + 2])
+                if spoken:
+                    beats.append({"beat": beat_lbl, "visual": visual_cue, "narration": spoken})
+                    narration_parts.append(spoken)
+
+            # Optional Saveable Cheat-Sheet Frame table immediately following
+            cheat_sheet_title = ""
+            cheat_sheet_rows: list[tuple[str, str]] = []
+            if i < n and re.match(r"^saveable\s+cheat", lines[i].strip(), flags=re.I):
+                cheat_sheet_title = lines[i].strip()
+                i += 1
+                cs_cells: list[str] = []
+                while i < n:
+                    s = lines[i].strip()
+                    if not s:
+                        i += 1
+                        continue
+                    if (
+                        re.match(r"^backup\s+video\s+ideas", s, flags=re.I)
+                        or re.match(r"^script\s+\d+[^:]*:", s, flags=re.I)
+                        or re.match(r"^top\s+topic\s*:", s, flags=re.I)
+                        or (FULL_DATE_LINE_RE.match(s) and parse_date_iso(s))
+                    ):
+                        break
+                    cs_cells.append(s)
+                    i += 1
+                # Skip the 2 header cells of the cheat-sheet table
+                for k in range(2, len(cs_cells) - 1, 2):
+                    cheat_sheet_rows.append((cs_cells[k], cs_cells[k + 1]))
+
+            script_text = "\n".join(narration_parts).strip()
+            if len(script_text.split()) >= 15:
+                final_title = title_candidates[0] if title_candidates else current_title
+                pillar = _infer_pillar(f"{current_title} {final_title}", script_text)
+                norm_hash = re.sub(r"\s+", " ", f"{current_date}|{final_title}|{script_text}".lower()).strip()
+                digest = hashlib.sha256(norm_hash.encode("utf-8")).hexdigest()[:16]
+                entries.append(
+                    {
+                        "index": len(entries) + 1,
+                        "date": current_date,
+                        "hash": digest,
+                        "title": final_title,
+                        "topic": current_title or final_title,
+                        "source": current_source,
+                        "pillar": pillar,
+                        "style": "blueprint-bpm",
+                        "script_text": script_text,
+                        "beats": beats,
+                        "cheat_sheet_title": cheat_sheet_title,
+                        "cheat_sheet": cheat_sheet_rows,
+                    }
+                )
+            # Clear per-script fields so the next script under the same date starts clean
+            current_title = ""
+            current_source = ""
+            title_candidates = []
+            continue
+
+        i += 1
+
+    return entries
+
+
 def _extract_leading_date(line: str) -> tuple[str, str]:
     """Check if a line contains an explicit date marker; return (iso_date, remaining_text)."""
     m_kv = re.match(r"^date\s*[:\-]\s*(.+)$", line, flags=re.I)
@@ -119,7 +325,7 @@ def _extract_leading_date(line: str) -> tuple[str, str]:
         if d:
             return d, ""
     m_hdr = re.match(
-        r"^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})\s*(?:[:\-|—]\s*(.*))?$",
+        rf"^(?:{WEEKDAY_RE},?\s+)?(\d{{4}}[-/]\d{{1,2}}[-/]\d{{1,2}}|\d{{1,2}}[-/]\d{{1,2}}[-/]\d{{2,4}}|\d{{1,2}}(?:st|nd|rd|th)?\s+{MONTH_RE}\s+\d{{4}}|{MONTH_RE}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}})\s*(?:[:\-|—]\s*(.*))?$",
         line,
         flags=re.I,
     )
@@ -131,23 +337,21 @@ def _extract_leading_date(line: str) -> tuple[str, str]:
 
 
 def split_scripts(full_text: str) -> list[dict]:
-    """Split a Word/Doc document into ordered script entries (supports date-wise headers!).
+    """Parse either the structured Beat & Time table Doc OR classic `---`-separated scripts."""
+    if re.search(r"^\s*beat\s*&\s*time\b", full_text or "", flags=re.I | re.M):
+        structured = _split_structured_table_doc(full_text)
+        if structured:
+            return structured
 
-    Supports:
-      - `---` or `===` separator lines between scripts (recommended)
-      - Optional metadata lines at the top of each block: `Date:`, `Title:`, `Pillar:`, `Style:`, `Script:`
-      - Date headings directly like `2026-12-24` or `24 Dec 2026: Title`
-      - Fallback: blocks starting with `Script 1:` / `Day 1:` if no `---` separator is used
-    """
     text = (full_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         return []
 
     date_hdr_pat = (
-        r"^\s*(?:date\s*[:\-]\s*)?"
-        r"(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|"
-        r"\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{4}|"
-        r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})"
+        rf"^\s*(?:date\s*[:\-]\s*)?(?:{WEEKDAY_RE},?\s+)?"
+        rf"(?:\d{{4}}[-/]\d{{1,2}}[-/]\d{{1,2}}|\d{{1,2}}[-/]\d{{1,2}}[-/]\d{{2,4}}|"
+        rf"\d{{1,2}}(?:st|nd|rd|th)?\s+{MONTH_RE}\s+\d{{4}}|"
+        rf"{MONTH_RE}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}})"
     )
 
     if re.search(r"^\s*(?:-{3,}|={3,})\s*$", text, flags=re.M):
@@ -242,7 +446,7 @@ def download_drive_scripts_text(token: str, file_id: str) -> tuple[str, str]:
         dl_url = f"{FILES_URL}/{file_id}/export?mimeType=text/plain"
         dl_req = urllib.request.Request(dl_url, headers={"Authorization": f"Bearer {token}"})
         with urllib.request.urlopen(dl_req, timeout=60) as resp:
-            return name, resp.read().decode("utf-8", errors="replace")
+            return name, resp.read().decode("utf-8-sig", errors="replace")
 
     dl_url = f"{FILES_URL}/{file_id}?alt=media&supportsAllDrives=true"
     dl_req = urllib.request.Request(dl_url, headers={"Authorization": f"Bearer {token}"})
@@ -251,7 +455,7 @@ def download_drive_scripts_text(token: str, file_id: str) -> tuple[str, str]:
 
     if mime == DOCX_MIME or name.lower().endswith(".docx"):
         return name, extract_text_from_docx_bytes(raw)
-    return name, raw.decode("utf-8", errors="replace")
+    return name, raw.decode("utf-8-sig", errors="replace")
 
 
 def download_public_gdoc_text(file_id: str) -> tuple[str, str]:
@@ -260,7 +464,6 @@ def download_public_gdoc_text(file_id: str) -> tuple[str, str]:
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 BPMUnlockedBot/1.0"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         raw = resp.read()
-    # Google redirects to an HTML login page if the Doc is NOT shared publicly
     ct = (resp.headers.get("Content-Type") or "").lower()
     if "text/html" in ct:
         raise PermissionError("Google Doc is not link-shared (returned HTML login page).")
@@ -272,7 +475,7 @@ def pick_next_script_from_gdrive(
     target_date: str | None = None,
     logger=print,
 ) -> dict | None:
-    """Pick today's date-matched script (preferred) or first unused undated script from GDRIVE_SCRIPTS_FILE_ID."""
+    """Pick today's date-matched unused script (preferred) or first unused undated script."""
     file_id = extract_file_id(os.environ.get("GDRIVE_SCRIPTS_FILE_ID", ""))
     if not file_id:
         return None
@@ -281,7 +484,6 @@ def pick_next_script_from_gdrive(
     fname = ""
     text = ""
 
-    # 1) Try authenticated Drive API download first (works for private Docs & .docx files if drive.readonly is granted)
     client_id = os.environ.get("GDRIVE_CLIENT_ID", "").strip()
     client_secret = os.environ.get("GDRIVE_CLIENT_SECRET", "").strip()
     refresh_token = os.environ.get("GDRIVE_REFRESH_TOKEN", "").strip()
@@ -290,12 +492,10 @@ def pick_next_script_from_gdrive(
             token = get_access_token(client_id, client_secret, refresh_token)
             fname, text = download_drive_scripts_text(token, file_id)
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
             logger(f"[scripts] Authenticated Drive read failed (HTTP {exc.code}); trying link-shared Google Doc export...")
         except Exception as exc:
             logger(f"[scripts] Authenticated Drive read failed ({exc}); trying link-shared Google Doc export...")
 
-    # 2) Fallback: public link-shared Google Docs plain-text export (no extra OAuth scope required!)
     if not text:
         try:
             fname, text = download_public_gdoc_text(file_id)
@@ -303,7 +503,7 @@ def pick_next_script_from_gdrive(
             logger(
                 f"[scripts] Could not read scripts doc ({exc}). "
                 "Either set the Google Doc to 'Anyone with the link can view' OR re-run "
-                "`python automation/get_gdrive_token.py` once (drive.readonly scope) and update GDRIVE_REFRESH_TOKEN. "
+                "`python automation/get_gdrive_token.py` once and update GDRIVE_REFRESH_TOKEN. "
                 "Falling back to auto mode."
             )
             return None
@@ -315,13 +515,14 @@ def pick_next_script_from_gdrive(
 
     used_hashes = {str(h.get("source_script_hash") or "") for h in history if h.get("source_script_hash")}
 
-    # Priority 1: exact date match for today (IST)
+    # Priority 1: exact date match for today (IST) — supports 2+ scripts under the same date!
     for entry in entries:
         if entry.get("date") == today_iso and entry["hash"] not in used_hashes:
             entry["source_file"] = fname
             logger(
                 f"[scripts] Picked DATE-MATCHED script for {today_iso} "
-                f"(#{entry['index']}/{len(entries)} from '{fname}', title='{entry['title'] or 'auto'}')."
+                f"(#{entry['index']}/{len(entries)} from '{fname}', title='{entry['title'] or 'auto'}', "
+                f"pillar='{entry['pillar']}', words={len(entry['script_text'].split())})."
             )
             return entry
 
@@ -349,8 +550,12 @@ if __name__ == "__main__":
         raise SystemExit("Usage: python automation/read_gdrive_scripts.py <local_file.docx|txt>")
     p = Path(sys.argv[1])
     raw = p.read_bytes()
-    content = extract_text_from_docx_bytes(raw) if p.suffix.lower() == ".docx" else raw.decode("utf-8", errors="replace")
+    content = extract_text_from_docx_bytes(raw) if p.suffix.lower() == ".docx" else raw.decode("utf-8-sig", errors="replace")
     parsed = split_scripts(content)
     print(f"Found {len(parsed)} script(s):")
     for e in parsed:
-        print(f"  #{e['index']} [{e['hash']}] title={e['title']!r} pillar={e['pillar']!r} words={len(e['script_text'].split())}")
+        print(
+            f"  #{e['index']} date={e.get('date')!r} [{e['hash']}] title={e['title']!r} "
+            f"pillar={e['pillar']!r} words={len(e['script_text'].split())} "
+            f"beats={len(e.get('beats') or [])} cheat_sheet={len(e.get('cheat_sheet') or [])}"
+        )

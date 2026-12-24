@@ -394,12 +394,13 @@ def plan_topic_and_script(
 
     if drive_script:
         title_hint = f'Suggested title: "{drive_script["title"]}".' if drive_script.get("title") else ""
+        src_hint = f'Source reference to include in `script.sources`: "{drive_script["source"]}".' if drive_script.get("source") else ""
         topic_rule = (
-            "USE THE USER'S EXACT SCRIPT BELOW (from their Google Drive Word file). "
-            "Preserve their exact words and meaning — ONLY split the narration into 2.0-3.8s visual CUT lines, "
-            "space out acronyms slightly inside `text` if needed for Kokoro TTS, and create matching `*highlighted` captions, "
-            "title, description, hashtags, and `sources`.\n"
-            f"{title_hint}\n\n"
+            "USE THE USER'S EXACT SCRIPT BELOW (from their Google Drive Google Doc). "
+            "Preserve their exact words and meaning — ONLY split the narration into 2.0-4.0s visual CUT lines, "
+            "space out acronyms slightly inside `text` if needed for Kokoro TTS (e.g. 'B P M N', 'S A P', 'A I'), "
+            "and create matching `*highlighted` captions, title, description, hashtags, and `sources`.\n"
+            f"{title_hint}\n{src_hint}\n\n"
             f"USER SCRIPT:\n\"\"\"\n{drive_script['script_text']}\n\"\"\""
         )
     elif forced_topic:
@@ -486,6 +487,9 @@ Script quality & length rules:
         script["lines"] = script.get("lines") or []
     plan["source_script_hash"] = drive_script["hash"] if drive_script else ""
     plan["source_script_file"] = drive_script.get("source_file", "") if drive_script else ""
+    plan["beats"] = drive_script.get("beats") or [] if drive_script else []
+    plan["cheat_sheet_title"] = drive_script.get("cheat_sheet_title", "") if drive_script else ""
+    plan["cheat_sheet"] = drive_script.get("cheat_sheet") or [] if drive_script else []
     plan["script"] = script
     plan["slug"] = slugify(plan.get("slug") or plan.get("title") or "bpm-short")
     return plan
@@ -658,11 +662,24 @@ PREVIOUS src/shots.js:
         else f"8. Keep shot 0 in motion immediately at `t = 0` with no slow fade from black, matching `{pillar_badge}` topic aesthetics."
     )
 
+    visual_guide_section = ""
+    if plan.get("beats") or plan.get("cheat_sheet"):
+        parts = ["\nAUTHOR'S VISUAL & DIAGRAM CUES (follow these closely on screen!):"]
+        for b in plan.get("beats") or []:
+            parts.append(f"- {b.get('beat', '')}: {b.get('visual', '')}  (Narration: \"{b.get('narration', '')}\")")
+        if plan.get("cheat_sheet"):
+            parts.append(f"\nFINAL SAVEABLE CHEAT-SHEET FRAME ({plan.get('cheat_sheet_title') or 'Summary'}):")
+            for left, right in plan["cheat_sheet"]:
+                parts.append(f"- {left}  ->  {right}")
+        parts.append("Render the cheat-sheet cleanly as a structured summary card/checklist on the final CTA shot.\n")
+        visual_guide_section = "\n".join(parts)
+
     prompt = f"""You are writing `src/shots.js` for a Faceless Shorts vertical 1080x1920 video in the `{style}` style.
 Return ONLY raw JavaScript code for `src/shots.js` (no markdown fences, no commentary).
 
 Topic: {plan.get('topic')}
 Title: {plan.get('title')}
+{visual_guide_section}
 
 STYLE.md (rules & API):
 {style_md}
