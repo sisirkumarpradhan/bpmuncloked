@@ -51,5 +51,16 @@
     "topic": "The exact anatomy of RAG-powered approvals in BPMN 2.0 user tasks, where an AI retrieval engine evaluates unstructured policy documents before handing off to a human reviewer.",
     "style": "blueprint-bpm",
     "duration_sec": 46.09
+  },
+  {
+    "date": "2026-12-24",
+    "slug": "2026-12-24-bpmn-ai-agent-mistakes",
+    "pillar": "signavio",
+    "title": "Stop Making These 3 BPMN Mistakes With AI Agents",
+    "topic": "3 BPMN 2.0 Mistakes When Drawing AI Agents",
+    "style": "blueprint-bpm",
+    "duration_sec": 50.49,
+    "source_script_hash": "e53660d45a17491b",
+    "source_script_file": "BPM Unlocked \u2014 Daily AI & BPMN Script Log"
   }
 ]
