@@ -1,5 +1,5 @@
 // Blueprint BPM example shot list — zero cartoon avatars, 100% structural SaaS/BPMN graphics.
-import { seg, eo, eio, clamp } from './core/lib.js';
+import { ctx, W, H, TAU, seg, eo, eio, clamp } from './core/lib.js';
 import { L, T } from './core/timing.js';
 import * as K from './core/kit.js';
 const { P } = K;

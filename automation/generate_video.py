@@ -417,6 +417,12 @@ def plan_topic_and_script(
             "Never repeat or closely rephrase the past topics listed below."
         )
 
+    length_rules = (
+        "- Preserve the user's exact script words — do NOT trim, expand, or rewrite their core message. Keep total spoken duration strictly **under 58 seconds** (suitable for YouTube Shorts)."
+        if drive_script
+        else "- TARGET DURATION: **40 to 45 seconds** spoken (do NOT write a short 25-30s script!).\n- Total length: **11 to 14 lines** and **105 to 122 spoken words** total (at speed 1.03 with natural pauses, this lands right around 40-45 seconds)."
+    )
+
     prompt = f"""You are a senior short-form video writer for the YouTube channel "BPM Unlocked" (@BPMUnlocked), covering BPM, AI, SAP Signavio, Process Modeling (BPMN 2.0), and the latest BPM news.
 
 {topic_rule}
@@ -457,8 +463,7 @@ Return ONLY valid JSON with this exact schema:
 }}
 
 Script quality & length rules:
-- TARGET DURATION: **40 to 45 seconds** spoken (do NOT write a short 25-30s script!).
-- Total length: **11 to 14 lines** and **105 to 122 spoken words** total (at speed 1.03 with natural pauses, this lands right around 40-45 seconds).
+{length_rules}
 - Write conversationally like talking to a smart colleague — flowing sentences with connectors ("Wait,", "so", "which means", "and here's why that matters").
 - Each line is a visual CUT (2.0 to 3.8 seconds). Split long sentences across 2 lines at commas or natural pauses.
 - Shape: punchy hook question or bold claim -> concrete real-world example or mechanism -> common mistake/myth or nuance -> why it matters (for Signavio/BPM/AI/modeling teams) -> crisp final line that loops back to the hook.
@@ -474,14 +479,15 @@ Script quality & length rules:
     script = plan.get("script") or {}
     if not script.get("lines") or len(script["lines"]) < 6:
         raise RuntimeError(f"Generated script has too few lines: {json.dumps(script)[:600]}")
-    # Enforce pillar-matched Kokoro voice & safe pacing/music defaults targeting 40-45s
+    # Enforce pillar-matched Kokoro voice & safe pacing/music defaults
     default_voice = PILLAR_VOICES.get(plan["pillar"], "am_michael")
     forced_voice = os.environ.get("INPUT_VOICE", "").strip()
     script["voice"] = forced_voice or default_voice
-    script["speed"] = 1.03
+    # User-supplied scripts are often ~130-150 words; use 1.12 so they stay safely under YouTube's 60s Short limit
+    script["speed"] = 1.12 if drive_script else 1.03
     script["lead"] = 0.35
     script["outro"] = 0.85
-    script["gap"] = 0.28
+    script["gap"] = 0.25 if drive_script else 0.28
     script["music"] = "bed"
     if not drive_script:
         script["lines"] = script.get("lines") or []
@@ -709,7 +715,7 @@ EXACT data/words.txt (only pass words to Wd('word', lineIdx) that actually appea
 Strict technical rules:
 1. Keep the EXACT imports and `export function buildShots()` signature used in the reference `example/src/shots.js`.
 2. Create one shot per line (lines 0 through {len(plan['script']['lines']) - 1}), starting at `cut(i) = i === 0 ? 0 : L(i) - 0.08`.
-3. Only call functions that genuinely exist in `./core/lib.js`, `./core/timing.js`, `./core/kit.js`, or functions you define inside `src/shots.js`. Do NOT invent missing `K.*` helpers!
+3. Only call functions that genuinely exist in `./core/lib.js`, `./core/timing.js`, `./core/kit.js`, or functions you define inside `src/shots.js`. Do NOT invent missing `K.*` helpers! ALWAYS import `ctx` from `./core/lib.js` (`import { ctx, W, H, TAU, seg, eo, eio, eob, clamp, lerp } from './core/lib.js';`) whenever calling `ctx.save()`, `ctx.fillText()`, etc. — never assume `ctx` is undefined.
 4. Guard all `seg(...)`, `Math.sqrt(...)`, `arc(...)` radii (always >= 1), and time math so NO frame throws or produces NaN at ANY timestamp from `t = 0` to `T.dur`.
 5. Only use sound cue names documented in STYLE.md.
 6. Visually represent BPM, AI agents, SAP Signavio, process modeling (BPMN 2.0 flows, gateways, pools/lanes, dashboards), or BPM news headlines clearly and cleanly in this style's palette, and keep the caption zone (y 1250–1550) clear of critical labels.

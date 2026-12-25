@@ -1,6 +1,7 @@
 // Blueprint BPM kit — crisp SaaS / architectural / BPMN 2.0 motion graphics (1080x1920).
 // Every component is guarded against NaN/negative radii and designed to stay above the caption pill (y = 1665).
 import { ctx, W, H, TAU, clamp, lerp, eo, eob } from './lib.js';
+export { ctx, W, H, TAU } from './lib.js';
 
 export const P = {
   bg: '#F4F7FB',

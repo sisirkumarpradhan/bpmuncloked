@@ -21,6 +21,7 @@ Designed specifically for **BPM, AI workflows, SAP Signavio, BPMN 2.0 process mo
 - Caption pill (`drawCaption` in `src/core/captions.js`): **`y = 1665`** — keep `y = 1520..1820` clear!
 
 ## Reusable Kit API (`import * as K from './core/kit.js'`)
+Always import `ctx` from `./core/lib.js` (`import { ctx, W, H, TAU, seg, eo, eio, eob, clamp, lerp } from './core/lib.js'`) if doing custom canvas drawing (`K.ctx` is also re-exported as a safety alias).
 - `K.studioBg(t, dark)`
 - `K.header(tag, title, enter, accent, dark)`
 - `K.channelChrome(pillarLabel, showPillar, dark)`
