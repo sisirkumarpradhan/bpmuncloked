@@ -484,8 +484,8 @@ Script quality & length rules:
     default_voice = PILLAR_VOICES.get(plan["pillar"], "am_michael")
     forced_voice = os.environ.get("INPUT_VOICE", "").strip()
     script["voice"] = forced_voice or default_voice
-    # User-supplied scripts are often ~130-150 words; use 1.12 so they stay safely under YouTube's 60s Short limit
-    script["speed"] = 1.12 if drive_script else 1.03
+    # User-supplied scripts are often ~130-160 spoken words; use 1.16 so they stay comfortably under YouTube's 60s Short limit
+    script["speed"] = 1.16 if drive_script else 1.03
     script["lead"] = 0.35
     script["outro"] = 0.85
     script["gap"] = 0.25 if drive_script else 0.28
@@ -716,7 +716,7 @@ EXACT data/words.txt (only pass words to Wd('word', lineIdx) that actually appea
 Strict technical rules:
 1. Keep the EXACT imports and `export function buildShots()` signature used in the reference `example/src/shots.js`.
 2. Create one shot per line (lines 0 through {len(plan['script']['lines']) - 1}), starting at `cut(i) = i === 0 ? 0 : L(i) - 0.08`.
-3. Only call functions that genuinely exist in `./core/lib.js`, `./core/timing.js`, `./core/kit.js`, or functions you define inside `src/shots.js`. Do NOT invent missing `K.*` helpers! ALWAYS import `ctx` from `./core/lib.js` (`import { ctx, W, H, TAU, seg, eo, eio, eob, clamp, lerp } from './core/lib.js';`) whenever calling `ctx.save()`, `ctx.fillText()`, etc. — never assume `ctx` is undefined.
+3. Only call functions that genuinely exist in `./core/lib.js`, `./core/timing.js`, `./core/kit.js`, or functions you define inside `src/shots.js`. Do NOT invent missing `K.*` helpers! ALWAYS import `ctx` from `./core/lib.js` (`import {{ ctx, W, H, TAU, seg, eo, eio, eob, clamp, lerp }} from './core/lib.js';`) whenever calling `ctx.save()`, `ctx.fillText()`, etc. — never assume `ctx` is undefined.
 4. Guard all `seg(...)`, `Math.sqrt(...)`, `arc(...)` radii (always >= 1), and time math so NO frame throws or produces NaN at ANY timestamp from `t = 0` to `T.dur`.
 5. Only use sound cue names documented in STYLE.md.
 6. Visually represent BPM, AI agents, SAP Signavio, process modeling (BPMN 2.0 flows, gateways, pools/lanes, dashboards), or BPM news headlines clearly and cleanly in this style's palette, and keep the caption zone (y 1250–1550) clear of critical labels.
