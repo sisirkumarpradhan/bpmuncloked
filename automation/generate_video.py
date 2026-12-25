@@ -399,6 +399,7 @@ def plan_topic_and_script(
             "USE THE USER'S EXACT SCRIPT BELOW (from their Google Drive Google Doc). "
             "Preserve their exact words and meaning — ONLY split the narration into 2.0-4.0s visual CUT lines, "
             "space out acronyms slightly inside `text` if needed for Kokoro TTS (e.g. 'B P M N', 'S A P', 'A I'), "
+            "expand dotted abbreviations in spoken `text` so TTS never says 'point' (e.g. 'Ltd.' -> 'Limited', 'Inc.' -> 'Incorporated', 'vs.' -> 'versus'), "
             "and create matching `*highlighted` captions, title, description, hashtags, and `sources`.\n"
             f"{title_hint}\n{src_hint}\n\n"
             f"USER SCRIPT:\n\"\"\"\n{drive_script['script_text']}\n\"\"\""
