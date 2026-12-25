@@ -62,5 +62,16 @@
     "duration_sec": 50.49,
     "source_script_hash": "e53660d45a17491b",
     "source_script_file": "BPM Unlocked \u2014 Daily AI & BPMN Script Log"
+  },
+  {
+    "date": "2026-12-25",
+    "slug": "2026-12-25-uipath-maestro-ai-bpmn-building",
+    "pillar": "process_modeling",
+    "title": "AI Can Now Build Your BPMN Diagrams \u2014 Here's the Catch",
+    "topic": "UiPath Maestro AI-Generated BPMN and Case Building Release",
+    "style": "blueprint-bpm",
+    "duration_sec": 58.29,
+    "source_script_hash": "fde1ffead21a2527",
+    "source_script_file": "BPM Unlocked \u2014 Daily AI & BPMN Script Log"
   }
 ]
