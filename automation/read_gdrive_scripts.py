@@ -280,9 +280,13 @@ def _split_structured_table_doc(full_text: str) -> list[dict]:
                         break
                     cs_cells.append(s)
                     i += 1
-                # Skip the 2 header cells of the cheat-sheet table
-                for k in range(2, len(cs_cells) - 1, 2):
-                    cheat_sheet_rows.append((cs_cells[k], cs_cells[k + 1]))
+                # Auto-detect 2-column vs 3-column cheat-sheet table from header cells
+                if len(cs_cells) >= 6 and re.match(r"^(?:diagram|notation|shape|what it does|purpose|notes|details|description)\b", cs_cells[2], flags=re.I):
+                    for k in range(3, len(cs_cells) - 2, 3):
+                        cheat_sheet_rows.append((f"{cs_cells[k]} ({cs_cells[k + 1]})", cs_cells[k + 2]))
+                else:
+                    for k in range(2, len(cs_cells) - 1, 2):
+                        cheat_sheet_rows.append((cs_cells[k], cs_cells[k + 1]))
 
             script_text = "\n".join(narration_parts).strip()
             if len(script_text.split()) >= 15:
