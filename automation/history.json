@@ -95,5 +95,16 @@
     "duration_sec": 57.93,
     "source_script_hash": "c8953ec255a15c11",
     "source_script_file": "BPM Unlocked \u2014 Daily AI & BPMN Script Log"
+  },
+  {
+    "date": "2026-12-26",
+    "slug": "2026-12-26-sap-signavio-navigation-map-executives",
+    "pillar": "signavio",
+    "title": "Give Executives Clickable Icons \u2014 Not a Boring Folder Tree",
+    "topic": "Building a Navigation Map in SAP Signavio for Executives",
+    "style": "blueprint-bpm",
+    "duration_sec": 50.24,
+    "source_script_hash": "1061412875197573",
+    "source_script_file": "BPM Unlocked \u2014 Daily AI & BPMN Script Log"
   }
 ]
